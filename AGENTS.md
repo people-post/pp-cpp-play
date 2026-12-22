@@ -5,7 +5,7 @@ what is specific to this repository.
 
 ## What this repository is
 
-The kit for turn-based play between people (pp-specs `programs/play`, PL001–PL009): a match's records and their bytes,
+The kit for turn-based play between people (pp-specs `programs/play`, PL001–PL012): a match's records and their bytes,
 the ordered log of moves, the rules interface, commit and reveal, and four in a row's rules as its example, in
 `namespace pp::play` (headers under `include/play/`). It holds no network, clock, randomness of its own, drawing or
 text for people (pp-specs cpp-source-layout CS026). It does not know what carries its records or who shows a match.
@@ -13,8 +13,8 @@ text for people (pp-specs cpp-source-layout CS026). It does not know what carrie
 ## What it builds on
 
 pp-cpp-common (`Error`/`Roe`, the binary wire profile in `common/Serialize.hpp`, `pp_fuzz_target`) and pp-cpp-crypto
-(`crypto/Sha256.h`), pinned in `cmake/PpPins.cmake`. Tests use googletest. Everything else comes through its own two
-ports, the carrier and the random source (README.md).
+(`crypto/Sha256.h`, `crypto/Hmac.h`), pinned in `cmake/PpPins.cmake`. Tests use googletest. Everything else is handed
+in (the person's seed) or comes through its own two ports, the carrier and the random source (README.md).
 
 ## Docs
 

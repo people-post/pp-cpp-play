@@ -43,6 +43,8 @@ inline constexpr std::string_view kState = "pp-play-state-v1";
 inline constexpr std::string_view kStart = "pp-play-start-v1";
 inline constexpr std::string_view kCommit = "pp-play-commit-v1";
 inline constexpr std::string_view kChance = "pp-play-chance-v1";
+// Not a SHA-256 label: the first bytes of every secret derived from a seed, under HMAC-SHA-256 (play/Seed.h).
+inline constexpr std::string_view kDerive = "pp-play-derive-v1";
 } // namespace label
 
 } // namespace pp::play

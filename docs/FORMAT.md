@@ -40,11 +40,12 @@ Any other version or kind is refused.
 | `options` | byte string | the game's options, up to 256 bytes (the game's own encoding; empty for none) |
 | `players` | list of byte strings | 2 to 8 players in seat order, each the carrier's id for a person (1 to 128 bytes), all different |
 | `inviter` | `u8` | the inviter's seat, below the number of players |
-| `start` | 32 bytes | the inviter's commitment for who starts: `SHA-256("pp-play-start-v1" ‖ secret)` |
+| `start` | 32 bytes | the inviter's commitment for who starts: `SHA-256("pp-play-start-v1" ‖ secret)`, the secret derived from the nonce (§ Secrets) |
+| `nonce` | 32 bytes | drawn at random by the inviting device |
 
-**The match's id** is `SHA-256("pp-play-match-v1" ‖ invitation)`, over the invitation record as it travels. The
-inviter's secret is 32 random bytes, so two invitations never share an id. The carrier must say the invitation comes
-from the inviter's person.
+**The match's id** is `SHA-256("pp-play-match-v1" ‖ invitation)`, over the invitation record as it travels. The nonce
+is 32 random bytes, so two invitations never share an id. The carrier must say the invitation comes from the
+inviter's person.
 
 ### Acceptance (`kind` 2)
 
@@ -52,7 +53,7 @@ from the inviter's person.
 |-------|------|---|
 | `match` | 32 bytes | the match's id |
 | `seat` | `u8` | the accepting seat: below the number of players, not the inviter's |
-| `secret` | 32 bytes | the accepter's start secret, 32 random bytes, in the clear |
+| `secret` | 32 bytes | the accepter's start secret, derived from its seed (§ Secrets), in the clear |
 
 The carrier must say the acceptance comes from that seat's person. An acceptance is not withdrawn.
 
@@ -85,9 +86,34 @@ from one seat names the one with the lower hash; after it, another acceptance fr
 is the inviter's start secret, then the hashes of the acceptances it answers, one per other seat, in seat order
 (32 bytes each). It fits only if the secret matches the invitation's `start` and each hash is that of an acceptance
 of that seat received with that seat's person as its sender. So the chain fixes which acceptances count.
-When the inviter holds two acceptances of one seat (its person accepted on two devices), which it names is the
-inviter's choice: this kit names the one with the lower hash, but a receiver may not hold both and does not check it.
-It can only cost the person who accepted twice, and only in who starts.
+A person's devices make the same acceptance, so the inviter holds two of one seat only when they came from different
+seeds (a device not yet given the account's new key). Which it names is then the inviter's choice: this kit names the
+one with the lower hash, but a receiver may not hold both and does not check it. It can only cost the person who
+accepted twice, and only in who starts.
+
+## Secrets
+
+Every secret of a match is derived from the person's **seed**: 32 secret bytes, the same on every device of the
+person, which the product derives from the account's own key material under a label used for play alone (pp-specs
+PL010). The seed never travels and is never stored by the kit. A secret is
+
+`HMAC-SHA-256(key = seed, "pp-play-derive-v1" ‖ u8 purpose ‖ fields)`
+
+| Purpose | | Fields |
+|---------|---|--------|
+| `0` | the inviter's start secret | `nonce` |
+| `1` | an acceptance's secret | `match ‖ u8 seat` |
+| `2` | a seat's secret in an exchange | `match ‖ u64 exchange ‖ previous ‖ u8 seat ‖ sealed payload` |
+
+where `exchange` is the index of the exchange's first move and `previous` the hash of the move just before it, and
+the sealed payload is the seat's choice (none for chance). A secret names everything it is for: the move before the
+exchange, so that a secret revealed on one branch of the log is never the seat's secret on another (were the log
+replaced from a fork before the exchange, the exchange would begin again at the same index); the sealed payload, so
+that two different choices of one seat never share a secret. A person's devices at the same place derive the same
+secret, so they make the same acceptance, the same start and, for chance, the same commitment: one record.
+
+Nothing in the checks below depends on another player deriving honestly: a receiver checks a secret only against its
+commitment.
 
 ## Values made from secrets
 
@@ -98,8 +124,8 @@ It can only cost the person who accepted twice, and only in who starts.
 | chance in a match | `SHA-256("pp-play-chance-v1" ‖ match ‖ u64 exchange ‖ s₀ ‖ s₁ ‖ …)`: the revealed secrets of the seats in that exchange, in seat order |
 
 Every value names its match and the place in the log where its exchange began, so no value can stand for another.
-Every secret is 32 random bytes, which the kit takes from the random source a product gives it; the kit draws none of
-its own.
+Every secret is derived from a seed (§ Secrets); the one value drawn is the invitation's nonce, which the kit takes
+from the random source a product gives it. The kit draws none of its own.
 
 ## The state hash
 
@@ -116,7 +142,7 @@ is no bytes, so its hash is `SHA-256("pp-play-state-v1" ‖ u64 0)`. A move whos
 | a record | 4096 bytes |
 | `game` | 1 to 64 bytes, `a-z 0-9 -` |
 | `options` | 256 bytes |
-| `players` | 2 to 8; each id 1 to 128 bytes, all different |
+| `players` | 2 to 8; each id 1 to 128 bytes, all different (a kit of this version holds a match of two: pp-specs PL011) |
 | `inviter`, `seat` | below the number of players (a move's and an acceptance's, against their match) |
 | a move's `payload` | 1024 bytes |
 | a reveal's sealed payload | 992 bytes |

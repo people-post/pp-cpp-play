@@ -7,6 +7,7 @@
 
 #include "play/Match.h"
 #include "play/games/FourInARow.h"
+#include "games.h"
 #include "probe.h"
 #include "table.h"
 
@@ -106,7 +107,7 @@ TEST(Match, ANewDeviceRebuildsTheMatchFromTheRecordsInAnyOrderAndRepeated) {
     std::mt19937 rng(seed);
     std::shuffle(shuffled.begin() + 1, shuffled.end(), rng);             // the invitation first: it opens the match
     shuffled.insert(shuffled.end(), records.begin() + 1, records.end()); // and everything again
-    auto m = Match::open(records.front().second, kAlice, t.rules, kBob);
+    auto m = Match::open(records.front().second, kAlice, t.rules, kBob, testing::seedOf(kBob));
     ASSERT_TRUE(m);
     for (size_t k = 0; k < shuffled.size(); ++k) {
       m->receive(shuffled[k].first, shuffled[k].second);
@@ -124,7 +125,7 @@ TEST(Match, ANewDeviceRebuildsTheMatchFromTheRecordsInAnyOrderAndRepeated) {
 TEST(Match, AMoveThatFollowsOneNotYetReceivedIsHeldUntilItComes) {
   Table t = aStartedMatch();
   playOut(t);
-  auto m = Match::open(t.sent.front().second, kAlice, t.rules, kBob);
+  auto m = Match::open(t.sent.front().second, kAlice, t.rules, kBob, testing::seedOf(kBob));
   ASSERT_TRUE(m);
   // Everything but the start (index 0, the fourth record: invitation, acceptance, start…).
   std::vector<std::pair<PlayerId, Bytes>> rest(t.sent.begin() + 1, t.sent.end());
@@ -212,7 +213,7 @@ TEST(Match, OfTwoMovesAtOneIndexWithNothingBuiltOnThemTheLowerHashStands) {
   alice.receive(kBob, r.lower);
   EXPECT_EQ(alice.state()[0], r.total + addedBy(r.lower));
   // In the other order, the same.
-  auto again = Match::open(r.t.sent.front().second, kAlice, r.t.rules, kAlice);
+  auto again = Match::open(r.t.sent.front().second, kAlice, r.t.rules, kAlice, testing::seedOf(kAlice));
   ASSERT_TRUE(again);
   for (const auto& [from, bytes] : r.t.sent)
     again->receive(from, bytes);
@@ -316,7 +317,7 @@ TEST(Match, DevicesThatComputeDifferentlyAreOutOfStep) {
 
 // A device of `person`, opened afresh and given every record sent so far.
 Match aDeviceOf(const Table& t, const PlayerId& person) {
-  auto m = Match::open(t.invitation, kAlice, t.rules, person);
+  auto m = Match::open(t.invitation, kAlice, t.rules, person, testing::seedOf(person));
   EXPECT_TRUE(m);
   for (const auto& [from, bytes] : t.sent)
     m->receive(from, bytes);
@@ -361,16 +362,16 @@ TEST(Match, AMoveTooFarPastTheLogOrFromSomeoneNotPlayingIsRefused) {
 TEST(Match, OneSeatsAcceptancesHeldAreBounded) {
   auto rules = std::make_shared<CountToTen>();
   Counting random{1};
-  auto alice = Match::invite(rules, {kAlice, kBob}, kAlice, {}, random);
+  auto alice = Match::invite(rules, {kAlice, kBob}, kAlice, {}, testing::seedOf(kAlice), random);
   ASSERT_TRUE(alice);
   const Bytes invitation = alice->takeOutbox().front();
-  // One of Bob's devices holds the acceptances of his others: it never starts the match, so all would be held.
-  auto holder = Match::open(invitation, kAlice, rules, kBob);
+  // One of Bob's devices holds the acceptances of his others: it never starts the match, so all would be held. A
+  // person's devices make one acceptance; these differ, as if each had another seed.
+  auto holder = Match::open(invitation, kAlice, rules, kBob, testing::seedOf(kBob));
   ASSERT_TRUE(holder);
   for (size_t i = 0; i <= limit::kHeldPerSeat; ++i) {
-    auto device = Match::open(invitation, kAlice, rules, kBob);
-    Counting secret{static_cast<uint8_t>(10 + i)};
-    ASSERT_TRUE(device->accept(secret));
+    auto device = Match::open(invitation, kAlice, rules, kBob, testing::seedOf(kBob, static_cast<uint8_t>(10 + i)));
+    ASSERT_TRUE(device->accept());
     EXPECT_EQ(holder->receive(kBob, device->takeOutbox().front()),
               i < limit::kHeldPerSeat ? Receipt::Taken : Receipt::Refused)
         << "acceptance " << i;
@@ -381,7 +382,7 @@ TEST(Match, AStartBeforeTheAcceptanceItNamesIsHeld) {
   Table t = aStartedMatch();
   ASSERT_EQ(t.sent.size(), 3u); // the invitation, Bob's acceptance, Alice's start
   ASSERT_EQ(t.sent[1].first, kBob);
-  auto m = Match::open(t.invitation, kAlice, t.rules, kBob);
+  auto m = Match::open(t.invitation, kAlice, t.rules, kBob, testing::seedOf(kBob));
   ASSERT_TRUE(m);
   EXPECT_EQ(m->receive(kAlice, t.sent[2].second), Receipt::Held);
   EXPECT_FALSE(m->started());
@@ -392,7 +393,7 @@ TEST(Match, AStartBeforeTheAcceptanceItNamesIsHeld) {
 TEST(Match, OptionsTheGameRefusesMakeNoMatch) {
   auto rules = std::make_shared<CountToTen>();
   Counting random{1};
-  EXPECT_FALSE(Match::invite(rules, {kAlice, kBob}, kAlice, Bytes{1}, random));
+  EXPECT_FALSE(Match::invite(rules, {kAlice, kBob}, kAlice, Bytes{1}, testing::seedOf(kAlice), random));
   // Such an invitation made by hand does not open either.
   Invitation inv;
   inv.game = "count-to-ten";
@@ -400,7 +401,98 @@ TEST(Match, OptionsTheGameRefusesMakeNoMatch) {
   inv.options = {1};
   inv.players = {kAlice, kBob};
   inv.inviter = 0;
-  EXPECT_FALSE(Match::open(*encode(inv), kAlice, rules, kBob));
+  EXPECT_FALSE(Match::open(*encode(inv), kAlice, rules, kBob, testing::seedOf(kBob)));
+}
+
+// Two moves of one seat at one index (pp-specs PL011): the one with the most changes of seat along a branch that starts
+// with it stands, so a branch both players played on is not replaced by one late move.
+
+// A device of `person` holding the table's records and then `more`, each from its seat's person, in order.
+Match holding(const Table& t, const PlayerId& person, const std::vector<const Bytes*>& more) {
+  Match m = aDeviceOf(t, person);
+  for (const Bytes* b : more) {
+    const Move mv = std::get<Move>(*decode(*b));
+    m.receive(m.invitation().players.at(mv.seat), *b);
+  }
+  return m;
+}
+
+Bytes playOne(Match& m) {
+  const uint8_t one = 1;
+  EXPECT_TRUE(m.play(std::span(&one, 1)));
+  return m.takeOutbox().back();
+}
+
+TEST(Match, ABranchBothPlayedOnIsNotReplacedByOneLateMove) {
+  TwoMoves r = bobMovesTwice();
+  const uint64_t before = matchOf(r.t, 0).length();
+  // Alice answers the higher of Bob's two moves, and Bob answers her on that branch.
+  Match alice = holding(r.t, kAlice, {&r.higher});
+  const Bytes answer = playOne(alice);
+  Match bob = holding(r.t, kBob, {&r.higher, &answer});
+  const Bytes bobsAnswer = playOne(bob);
+  // A device of Alice's that was offline builds on the lower one.
+  Match offline = holding(r.t, kAlice, {&r.lower});
+  const Bytes late = playOne(offline);
+  // Whatever order a device gets them in, the branch both played on stands.
+  std::vector<const Bytes*> records{&r.higher, &r.lower, &answer, &bobsAnswer, &late};
+  std::sort(records.begin(), records.end());
+  do {
+    Match m = holding(r.t, kAlice, records);
+    EXPECT_EQ(m.length(), before + 3);
+    EXPECT_EQ(m.state()[0], r.total + addedBy(r.higher) + 2);
+    EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
+  } while (std::next_permutation(records.begin(), records.end()));
+}
+
+TEST(Match, UntilTheForkingSeatAnswersTheOtherSeatDecidesBetweenItsTwoMoves) {
+  // The window pp-specs PL011 states: Alice may pick either of Bob's two moves by building only on it, the higher
+  // included; while Bob has not answered, a build on the other makes both weigh the same, and the lower hash stands.
+  TwoMoves r = bobMovesTwice();
+  Match alice = holding(r.t, kAlice, {&r.higher});
+  const Bytes onHigher = playOne(alice);
+  Match m = holding(r.t, kAlice, {&r.lower, &r.higher, &onHigher});
+  EXPECT_EQ(m.state()[0], r.total + addedBy(r.higher) + 1) << "the higher, built on, stands";
+  Match other = holding(r.t, kAlice, {&r.lower});
+  const Bytes onLower = playOne(other);
+  m.receive(kAlice, onLower);
+  EXPECT_EQ(m.state()[0], r.total + addedBy(r.lower) + 1) << "both built on: the lower stands";
+  EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
+}
+
+TEST(Match, AMoveOfTheForkingSeatAfterItsOwnIsNoAnswer) {
+  // Bob offers a draw after the lower of his two moves: no change of seat, so the higher, which Alice built on, still
+  // stands; and Alice building on that offer makes the two branches weigh the same again.
+  TwoMoves r = bobMovesTwice();
+  Match alice = holding(r.t, kAlice, {&r.higher});
+  const Bytes onHigher = playOne(alice);
+  Match bob = holding(r.t, kBob, {&r.lower});
+  ASSERT_TRUE(bob.offerDraw());
+  const Bytes offer = bob.takeOutbox().back();
+  Match m = holding(r.t, kAlice, {&r.lower, &r.higher, &onHigher, &offer});
+  EXPECT_EQ(m.state()[0], r.total + addedBy(r.higher) + 1);
+  EXPECT_FALSE(m.drawOffer());
+  Match other = holding(r.t, kAlice, {&r.lower, &offer});
+  const Bytes onOffer = playOne(other);
+  m.receive(kAlice, onOffer);
+  EXPECT_EQ(m.state()[0], r.total + addedBy(r.lower) + 1);
+  EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
+}
+
+TEST(Match, AMatchOfMoreThanTwoPlayersIsRefused) {
+  // The fork rule is decided for two seats only (pp-specs PL011); the format still carries a list of players.
+  auto rules = std::make_shared<testing::HighRoll>();
+  const PlayerId carol{"carol"};
+  Counting random{1};
+  EXPECT_FALSE(Match::invite(rules, {kAlice, kBob, carol}, kAlice, {}, testing::seedOf(kAlice), random));
+  Invitation inv;
+  inv.game = std::string(rules->game());
+  inv.rules = rules->version();
+  inv.players = {kAlice, kBob, carol};
+  const auto bytes = encode(inv);
+  ASSERT_TRUE(bytes) << "the format carries three";
+  EXPECT_FALSE(Match::open(*bytes, kAlice, rules, kBob, testing::seedOf(kBob)));
+  EXPECT_TRUE(Match::invite(rules, {kAlice, kBob}, kAlice, {}, testing::seedOf(kAlice), random));
 }
 
 } // namespace

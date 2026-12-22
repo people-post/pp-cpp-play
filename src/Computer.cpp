@@ -17,19 +17,22 @@ bool Computer::act(Match& match) {
     case Due::Nothing:
       return false;
     case Due::Accept:
-      return static_cast<bool>(match.accept(random_));
+      return static_cast<bool>(match.accept());
     case Due::Play: {
       const Bytes move = pick(match);
       return static_cast<bool>(move.empty() ? match.giveUp() : match.play(move));
     }
     case Due::Commit: {
       if (match.turn().kind == TurnKind::Chance)
-        return static_cast<bool>(match.commit({}, random_));
+        return static_cast<bool>(match.commit({}));
       const Bytes choice = pick(match);
-      return static_cast<bool>(choice.empty() ? match.giveUp() : match.commit(choice, random_));
+      return static_cast<bool>(choice.empty() ? match.giveUp() : match.commit(choice));
     }
     case Due::Reveal:
       return static_cast<bool>(match.reveal());
+    case Due::Stuck:
+      // Its own secret is out of its reach: only giving up goes on, once the match has started.
+      return match.started() && static_cast<bool>(match.giveUp());
   }
   return false;
 }

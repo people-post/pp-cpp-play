@@ -1,7 +1,7 @@
 #pragma once
 
-// Small games the tests play: a sealed turn (high card), a chance turn (high roll), and a long match (count to a
-// hundred).
+// Small games the tests play: a sealed turn (high card), a chance turn (high roll), an open move then a chance turn
+// (play then roll), and long matches (count to a hundred, chance rounds).
 
 #include "play/Rules.h"
 
@@ -71,6 +71,41 @@ public:
     if (s[0] == 0)
       return std::nullopt;
     return Outcome{Outcome::Kind::Won, {static_cast<Seat>(s[0] - 1)}};
+  }
+};
+
+// Play then roll: seat 0 plays 0 to 9 (an open turn, so its person's two devices can play two moves at one index),
+// then both seats roll (a chance turn); the value's first byte, even or odd, says who wins.
+// state: the move played (10 = none yet), the winner (0 = none yet, else 1 + seat)
+class PlayThenRoll final : public Rules {
+public:
+  std::string_view game() const override { return "play-then-roll"; }
+  uint32_t version() const override { return 1; }
+  size_t maxStateBytes() const override { return 2; }
+  Roe<Bytes> start(size_t players, std::span<const uint8_t>, const Digest&) const override {
+    if (players != 2)
+      return Error("two players");
+    return Bytes{10, 0};
+  }
+  Turn turn(std::span<const uint8_t> s) const override {
+    if (s[1] != 0)
+      return {};
+    if (s[0] == 10)
+      return Turn{TurnKind::Open, {0}};
+    return Turn{TurnKind::Chance, {0, 1}};
+  }
+  Roe<Bytes> play(std::span<const uint8_t> s, Seat seat, std::span<const uint8_t> move) const override {
+    if (seat != 0 || s[0] != 10 || move.size() != 1 || move[0] > 9)
+      return Error("not allowed");
+    return Bytes{move[0], 0};
+  }
+  Roe<Bytes> chance(std::span<const uint8_t> s, const Digest& value) const override {
+    return Bytes{s[0], static_cast<uint8_t>(1 + value[0] % 2)};
+  }
+  std::optional<Outcome> outcome(std::span<const uint8_t> s) const override {
+    if (s[1] == 0)
+      return std::nullopt;
+    return Outcome{Outcome::Kind::Won, {static_cast<Seat>(s[1] - 1)}};
   }
 };
 

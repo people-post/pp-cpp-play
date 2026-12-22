@@ -58,7 +58,8 @@ add_library(pp_play STATIC
   src/Keep.cpp
   src/Match.cpp
   src/games/FourInARow.cpp
-  src/Record.cpp)
+  src/Record.cpp
+  src/Seed.cpp)
 add_library(pp::play ALIAS pp_play)
 target_include_directories(pp_play PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -103,7 +104,8 @@ if(PP_PLAY_BUILD_TESTS)
     tests/hash_test.cpp
     tests/match_test.cpp
     tests/record_test.cpp
-    tests/resume_test.cpp)
+    tests/resume_test.cpp
+    tests/seed_test.cpp)
   target_link_libraries(pp_play_test PRIVATE GTest::gtest GTest::gtest_main pp_play pp_crypto)
   pp_play_apply_warnings(pp_play_test)
   include(GoogleTest)

@@ -3,20 +3,25 @@
 A small kit for turn-based play between people who know each other: a match's moves in order, rules as a pure
 function, fair randomness by commit and reveal, and an end. One game, four in a row, ships with it as the worked
 example and the kit's own test. The design is pp-specs [`programs/play`](https://github.com/people-post/pp-specs/tree/main/programs/play)
-(PL001–PL009).
+(PL001–PL012).
 
 The kit draws nothing, matches no strangers, keeps no rankings and holds no stakes. It runs no network and no clock
 of its own.
 
 ## What it builds on, and what it asks for
 
-It builds on the ground only: pp-cpp-common (errors, the binary wire profile) and pp-cpp-crypto (SHA-256). Everything
-else it needs, it asks for through two small ports, in its own words, which a product binds:
+It builds on the ground only: pp-cpp-common (errors, the binary wire profile) and pp-cpp-crypto (SHA-256, and
+HMAC-SHA-256 for the secrets). Everything else it needs, it is handed, or asks for through two small ports, in its own
+words, which a product binds:
+
+- **a seed** for the person: 32 secret bytes, the same on every device of theirs, which the product derives from the
+  account's own key material under a label used for play alone. Every secret of a match is derived from it, so the
+  kit keeps no secret and a person's devices agree.
 
 - **a carrier** brings a match's records to its players, says which person sent each, keeps them, and gives a match's
   kept records back when asked. It promises no order: the kit orders the moves itself. A conversation is the first
   carrier; a list in memory serves two people at one screen, or a person against the machine.
-- **a random source** gives the bytes of every secret the kit commits to. The kit never asks the system for
+- **a random source** gives an invitation's nonce, the one thing the kit draws. The kit never asks the system for
   randomness itself, so it stays deterministic and its tests give it fixed bytes.
 
 ## Contents
@@ -25,9 +30,10 @@ else it needs, it asks for through two small ports, in its own words, which a pr
 |--------|------|
 | `play/Hash.h` | The labelled hashes and the ids made from them (`MatchId`, `MoveHash`, `StateHash`) |
 | `play/Record.h` | Invitations, acceptances and moves, and their bytes ([docs/FORMAT.md](docs/FORMAT.md)) |
+| `play/Seed.h` | The person's seed and the secrets derived from it |
 | `play/Match.h` | One match on one device: the records received, the log it settles on, the state, what to send, and what to keep to go on after a restart (`keep`, `resume`) ([docs/KIT.md](docs/KIT.md)) |
 | `play/Rules.h` | A game as pure functions (`Rules`), turns and outcomes |
-| `play/RandomSource.h` | The random source port |
+| `play/RandomSource.h` | The random source port (an invitation's nonce) |
 | `play/games/FourInARow.h` | Four in a row's rules: the worked example |
 | `play/Carrier.h` | The carrier port, and `exchange`, which hands a match's records between it and a carrier, storing what the match keeps before it sends |
 | `play/InMemory.h` | A carrier that is a list in memory: two people at one screen |
