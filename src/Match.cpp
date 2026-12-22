@@ -126,6 +126,23 @@ Turn Match::turn() const {
   return started() ? turnAt(position_) : Turn{};
 }
 
+Due Match::due() const {
+  if (!started()) {
+    return self_ != invitation_.inviter && !acceptances_.contains(self_) ? Due::Accept : Due::Nothing;
+  }
+  const Turn t = turn();
+  if (position_.outcome || std::find(t.seats.begin(), t.seats.end(), self_) == t.seats.end())
+    return Due::Nothing;
+  if (t.kind == TurnKind::Open)
+    return Due::Play;
+  const Exchange* ex = position_.exchange ? &*position_.exchange : nullptr;
+  if (!ex || !ex->commitments.contains(self_))
+    return Due::Commit;
+  if (ex->commitments.size() == t.seats.size() && !ex->revealed.contains(self_))
+    return Due::Reveal;
+  return Due::Nothing;
+}
+
 const Acceptance* Match::acceptanceFor(Seat seat, const Digest& hash) const {
   const auto bySeat = acceptances_.find(seat);
   if (bySeat == acceptances_.end()) {

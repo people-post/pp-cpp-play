@@ -19,6 +19,15 @@
 
 namespace pp::play {
 
+/** What this device's seat has to do now. */
+enum class Due : uint8_t {
+  Nothing, // waiting for others, or the match has ended
+  Accept,  // accept the invitation
+  Play,    // play a move (an open turn)
+  Commit,  // commit to a choice or a secret (a sealed or chance turn)
+  Reveal,  // reveal it, now that every seat has committed
+};
+
 /** What became of a record handed to a match. */
 enum class Receipt : uint8_t {
   Taken,      // it is in the match: an acceptance held, or a move on the log
@@ -60,6 +69,9 @@ public:
   const MatchId& id() const { return id_; }
   const Invitation& invitation() const { return invitation_; }
   Seat self() const { return self_; }
+  const Rules& rules() const { return *rules_; }
+  /** What this device's seat has to do now. */
+  Due due() const;
   /** Whether index 0 is on the log (every seat accepted and the inviter started). */
   bool started() const { return !log_.empty(); }
   /** The number of moves on the log. */

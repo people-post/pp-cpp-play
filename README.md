@@ -28,6 +28,9 @@ else it needs, it asks for through two small ports, in its own words, which a pr
 | `play/Match.h` | One match on one device: the records received, the log it settles on, the state, what to send ([docs/KIT.md](docs/KIT.md)) |
 | `play/Rules.h` | A game as pure functions (`Rules`), turns and outcomes, and the random source port |
 | `play/games/FourInARow.h` | Four in a row's rules: the worked example |
+| `play/Carrier.h` | The carrier port, and `exchange`, which hands a match's records between it and a carrier |
+| `play/InMemory.h` | A carrier that is a list in memory: two people at one screen |
+| `play/Computer.h` | A computer player: whatever its seat has to do, from the moves the rules list |
 
 ## The bytes
 

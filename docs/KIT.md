@@ -10,11 +10,13 @@ What every player's device does with a match's records, so that all of them hold
 | A match | `play/Match.h` | One match on one device: the invitation, the acceptances, every move received, the log it settles on, the state, and what to send |
 | The rules | `play/Rules.h` | A game, as a set of pure functions (PL006) |
 | The random source | `play/RandomSource.h` | A port: the bytes of every secret this device commits to |
-| The carrier | (the product's) | Brings records to the match with the person who sent each, and sends what the match gives back |
+| The carrier | `play/Carrier.h` | A port: sends this device's records to the match's players and keeps them; gives back a match's kept records with the person who sent each. A product binds it; `play/InMemory.h` is a list in memory |
+| A computer player | `play/Computer.h` | Makes whatever its seat has to do (`Match::due`), from the moves the rules list |
 
 A match takes records with their sender from the carrier (`receive`) in any order, as often as they come, and makes
 this device's own moves (`play`, `commit`, `reveal`, `giveUp`, `offerDraw`, `acceptDraw`). Everything a match makes
-for the others to see goes into its outbox; the product hands it to the carrier.
+for the others to see goes into its outbox; `exchange` hands it to the carrier and the carrier's kept records back.
+`Match::due` says what this device's seat has to do now: accept, play, commit, reveal, or nothing.
 
 ## Before the first move
 

@@ -52,6 +52,8 @@ function(pp_play_apply_warnings target)
 endfunction()
 
 add_library(pp_play STATIC
+  src/Carrier.cpp
+  src/Computer.cpp
   src/Hash.cpp
   src/Match.cpp
   src/games/FourInARow.cpp
@@ -95,6 +97,7 @@ if(PP_PLAY_BUILD_TESTS)
   endif()
   add_executable(pp_play_test
     tests/exchange_test.cpp
+    tests/in_memory_test.cpp
     tests/four_in_a_row_test.cpp
     tests/hash_test.cpp
     tests/match_test.cpp
