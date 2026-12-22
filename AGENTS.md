@@ -21,6 +21,8 @@ ports, the carrier and the random source (README.md).
 - [README.md](README.md): what the kit is, its ports, its headers.
 - [docs/FORMAT.md](docs/FORMAT.md): the bytes a carrier carries and the kit hashes. Read it before touching
   `play/Record.h` or a hash.
+- [docs/KIT.md](docs/KIT.md): how a device holds a match: the log, turns, draws, the end. Read it before touching
+  `src/Match.cpp`.
 - [docs/BUILD.md](docs/BUILD.md): building alone and inside another project.
 - [docs/RELEASE.md](docs/RELEASE.md): versions, tags and pins.
 - [tests/fuzz/README.md](tests/fuzz/README.md): the fuzz targets.

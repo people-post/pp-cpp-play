@@ -25,6 +25,8 @@ else it needs, it asks for through two small ports, in its own words, which a pr
 |--------|------|
 | `play/Hash.h` | The labelled hashes and the ids made from them (`MatchId`, `MoveHash`, `StateHash`) |
 | `play/Record.h` | Invitations, acceptances and moves, and their bytes ([docs/FORMAT.md](docs/FORMAT.md)) |
+| `play/Match.h` | One match on one device: the records received, the log it settles on, the state, what to send ([docs/KIT.md](docs/KIT.md)) |
+| `play/Rules.h` | A game as pure functions (`Rules`), turns and outcomes, and the random source port |
 
 ## The bytes
 

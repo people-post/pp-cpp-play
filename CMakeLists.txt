@@ -53,6 +53,7 @@ endfunction()
 
 add_library(pp_play STATIC
   src/Hash.cpp
+  src/Match.cpp
   src/Record.cpp)
 add_library(pp::play ALIAS pp_play)
 target_include_directories(pp_play PUBLIC
@@ -93,6 +94,7 @@ if(PP_PLAY_BUILD_TESTS)
   endif()
   add_executable(pp_play_test
     tests/hash_test.cpp
+    tests/match_test.cpp
     tests/record_test.cpp)
   target_link_libraries(pp_play_test PRIVATE GTest::gtest GTest::gtest_main pp_play pp_crypto)
   pp_play_apply_warnings(pp_play_test)

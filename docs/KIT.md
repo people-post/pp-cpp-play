@@ -78,7 +78,9 @@ exchange has committed. A seat that does not reveal has not moved: the match wai
 These are moves too: each takes the next index, and contends for it with any other move there by the rule above.
 
 - **Giving up** may be made by any seat at any index after the start, whoever is to move: it is the only way on when
-  another seat will not reveal (PL007). The match ends with that seat having given up.
+  another seat will not reveal (PL007). The match ends with that seat having given up. What giving up does when more than two
+  seats play is not decided yet: for now it ends the match for everyone, and the result names who gave up. Do not
+  read that as the rule for more than two.
 - **Offering a draw** may be made by any seat at any index after the start, whoever is to move, when no offer stands.
   It stands until a move that plays, commits or reveals, by anyone: playing on declines it.
 - **Accepting a draw** may be made by any seat but the one that offered, while the offer stands. The match ends drawn
@@ -92,5 +94,5 @@ when a draw is agreed. Nothing fits after the end.
 ## What a product keeps
 
 The records, through the carrier: a new device rebuilds the match by receiving them all again. The secrets this
-device committed to: a match cannot reveal a secret it lost, and its seat can then only give up (`Match::secrets`
-gives them to the product to keep beside the match).
+device committed to: a match cannot reveal a secret it lost, and its seat can then only give up. How a product keeps
+them beside the match is not built yet.
