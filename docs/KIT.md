@@ -60,9 +60,16 @@ at the next, if it still fits there: a player's two devices, or two seats moving
 way without anyone choosing. A move that lost an earlier index (records that came out of order settled more on top of
 it first) is not made again: it may no longer be what the player meant, and `Match::due` asks for a move again.
 
-**When a move is final.** A move is final once a move of another seat that fits builds on it. Before that, its author
-can replace it only with a move of its own at the same index whose hash is lower: that is the tie rule, not a take-back
-the kit offers, and there is no acknowledgement record.
+**When a move is final.** Until a move of another seat that fits builds on a move, its author can replace it only with
+a move of its own at the same index whose hash is lower: that is the tie rule, not a take-back the kit offers, and
+there is no acknowledgement record.
+
+**Known gap (pp-specs PL005, not decided yet).** Being built on does not yet make a move final. When one seat has two
+fitting moves at an index (a person's two devices, which a product may make commit at once for a chance exchange) and
+another seat builds on the higher-hash one, a later move of that seat built on the lower-hash one (a device that was
+offline, or on purpose) makes both built on, and the lower hash stands: the log from that index is replaced, however
+far the match had gone. A test keeps this behaviour in sight (`tests/resume_test.cpp`,
+`KnownBehaviourALateSecondBuildOnTheLowerOfTwoMovesRewindsTheLog`) until the rule changes.
 
 **What a match holds.** Every move received is held, but within limits ([FORMAT.md](FORMAT.md) § Limits): only from
 its seat's person, not too far past the log, and a few per seat at one index. When something arrives the log is settled
@@ -151,9 +158,11 @@ secret goes when the settled log shows for good that it is finished with, in one
 
 - **used**: this device's reveal of it is on the log, its exchange has ended, and a move of another seat stands after
   it;
-- **unusable**: every commit made from it lost its index for good (the log passed it, it is not to be made again, and
-  a move of another seat stands after it). Another device of the same person committing for the seat in that
-  exchange does this; so does a commit made again that no longer fits.
+- **unusable**: every commit made from it lost its index for good: it is not to be made again, and the move picked at
+  its index is built on by a fitting move of another seat and has the lower hash, so no record still to come can put
+  the commit there (a build on it would only tie, and the lower hash stands). Another device of the same person
+  committing for the seat in that exchange does this; so does a commit made again that no longer fits. A lost commit
+  with the lower hash is kept: a later build on it would make it stand (the known gap above).
 
 Nothing else drops a secret: a commit made again that does not fit where the match now is (on resume, or after the
 log moved on) keeps its secret while the log may still change. And a reveal that loses its index is made again from

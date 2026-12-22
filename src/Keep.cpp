@@ -45,16 +45,32 @@ bool Match::anotherSeatAfter(uint64_t index) const {
 }
 
 bool Match::deadCommit(const MoveHash& commit) const {
-  // Held at an index the log has passed for good, not the one picked there, and not to be made again: it lost at an
-  // index before the latest (only the latest's are made again), or it already was, and a move of another seat stands
-  // after it. One not held (not received back yet) may still come: not dead.
+  // Lost for good, by the tie rule (docs/KIT.md § The log): the move picked at its index is built on by a fitting move
+  // of another seat and has the lower hash, so no record still to come can put this one there (a build on it would
+  // only tie, and the lower hash stands); and it is not to be made again (only a lost move at the log's latest index
+  // is, once). One not held (not received back yet) may still come: not dead.
   for (const auto& [index, bucket] : moves_) {
     if (!bucket.contains(commit))
       continue;
     if (index >= log_.size() || log_[index] == commit)
       return false;
-    const bool again = index + 1 == log_.size() && !resent_.contains(commit);
-    return !again && anotherSeatAfter(index);
+    if (index + 1 == log_.size() && !resent_.contains(commit))
+      return false;
+    const MoveHash& pick = log_[index];
+    return pick < commit && builtOnByAnother(index);
+  }
+  return false;
+}
+
+bool Match::builtOnByAnother(uint64_t index) const {
+  // Whether a held move of another seat at the next index fits after the move picked at `index` and builds on it.
+  const auto next = moves_.find(index + 1);
+  if (next == moves_.end() || index + 1 >= positions_.size())
+    return false;
+  const Seat seat = moves_.at(index).at(log_[index]).move.seat;
+  for (const auto& [hash, n] : next->second) {
+    if (n.move.previous == log_[index] && n.move.seat != seat && fits(n, index + 1, positions_[index + 1]) == Fit::Yes)
+      return true;
   }
   return false;
 }

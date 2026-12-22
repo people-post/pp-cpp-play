@@ -154,6 +154,7 @@ private:
   bool revealed(const Secret& s) const;
   bool deadCommit(const MoveHash& commit) const;
   bool anotherSeatAfter(uint64_t index) const;
+  bool builtOnByAnother(uint64_t index) const;
   bool finished(const Secret& s) const;
   std::vector<MoveHash> ownStillMatter(const std::set<MoveHash>& hashes) const;
 

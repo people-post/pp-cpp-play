@@ -3,6 +3,7 @@
 
 #include "games.h"
 #include "play/InMemory.h"
+#include "play/games/FourInARow.h"
 #include "play/Match.h"
 #include "probe.h"
 #include "table.h"
@@ -305,6 +306,143 @@ TEST(Resume, AStoreThatFailsSendsNothingAndTheNextExchangeSendsTheSame) {
   t.alice.exchange();
   EXPECT_EQ(t.onTable(), before + 1);
   EXPECT_FALSE(t.alice.match->hasOutbox());
+}
+
+// Four devices at one match, records handed by hand: Alice's two and Bob's two.
+struct Fork {
+  std::shared_ptr<const Rules> rules;
+  std::vector<std::pair<PlayerId, Bytes>> sent; // every record, with its sender
+  Bytes invitation;
+  std::optional<Match> a1, a2, b1, b2;
+
+  explicit Fork(std::shared_ptr<const Rules> r) : rules(std::move(r)) {
+    Counting random{1};
+    a1.emplace(std::move(*Match::invite(rules, {kAlice, kBob}, kAlice, {}, random)));
+    invitation = a1->takeOutbox().front();
+    a2.emplace(std::move(*Match::open(invitation, kAlice, rules, kAlice)));
+    b1.emplace(std::move(*Match::open(invitation, kAlice, rules, kBob)));
+    b2.emplace(std::move(*Match::open(invitation, kAlice, rules, kBob)));
+    Counting accept{100};
+    EXPECT_TRUE(b1->accept(accept));
+    take(*b1, kBob);
+    give(*a1, 0);
+    take(*a1, kAlice); // the start
+    for (Match* m : {&*a2, &*b1, &*b2})
+      give(*m, 0);
+  }
+  // The device's outbox, sent; the record's index in `sent` of the last one.
+  size_t take(Match& m, const PlayerId& person) {
+    for (Bytes& b : m.takeOutbox())
+      sent.emplace_back(person, std::move(b));
+    return sent.size() - 1;
+  }
+  // Every record sent from `from` on, to `m`.
+  void give(Match& m, size_t from) {
+    for (size_t k = from; k < sent.size(); ++k)
+      m.receive(sent[k].first, sent[k].second);
+  }
+  void giveOne(Match& m, size_t k) { m.receive(sent[k].first, sent[k].second); }
+  std::vector<Match*> all() { return {&*a1, &*a2, &*b1, &*b2}; }
+};
+
+TEST(Resume, ALostCommitThatALaterBuildCanStillPutOnTheLogKeepsItsSecret) {
+  // Alice's two devices commit at one index: X (the lower hash) and P. Bob's first device builds on P, so P stands
+  // where both are held; Bob's second, offline, builds on X, and when that arrives both are built on and X, the lower
+  // hash, stands. The device that made X keeps its secret through a resume in between, in either order of arrival.
+  for (const bool buildOnPFirst : {true, false}) {
+    Fork f(std::make_shared<testing::ChanceRounds>());
+    Counting r1{10}, r2{20}, rb{30};
+    ASSERT_TRUE(f.a1->commit({}, r1));
+    ASSERT_TRUE(f.a2->commit({}, r2));
+    const size_t c1 = f.take(*f.a1, kAlice), c2 = f.take(*f.a2, kAlice);
+    const bool firstLower = moveHashOf(f.sent[c1].second) < moveHashOf(f.sent[c2].second);
+    Match& low = firstLower ? *f.a1 : *f.a2;
+    const size_t x = firstLower ? c1 : c2, p = firstLower ? c2 : c1;
+    f.giveOne(*f.b1, p);
+    ASSERT_TRUE(f.b1->commit({}, rb));
+    const size_t onP = f.take(*f.b1, kBob);
+    f.giveOne(*f.b2, x);
+    ASSERT_TRUE(f.b2->commit({}, rb));
+    const size_t onX = f.take(*f.b2, kBob);
+
+    f.giveOne(low, p);
+    f.giveOne(low, buildOnPFirst ? onP : onX);
+    // The device restarts from what it keeps now.
+    auto again = Match::resume(f.invitation, low.keep(), f.rules, kAlice);
+    ASSERT_TRUE(again);
+    low = std::move(*again);
+    f.give(low, 0);
+    f.giveOne(low, buildOnPFirst ? onX : onP);
+    for (Match* m : f.all()) {
+      f.give(*m, 0);
+      f.take(*m, m->self() == 0 ? kAlice : kBob);
+    }
+    // X stands for Alice's seat: only the device that made it can reveal, and does.
+    ASSERT_EQ(low.due(), Due::Reveal);
+    ASSERT_TRUE(low.reveal()) << (buildOnPFirst ? "built on P first" : "built on X first");
+    f.take(low, kAlice);
+    for (Match* m : {&*f.b1, &*f.b2}) {
+      f.give(*m, 0);
+      if (m->due() == Due::Reveal && m->reveal())
+        f.take(*m, kBob);
+    }
+    for (Match* m : f.all())
+      f.give(*m, 0);
+    for (Match* m : f.all())
+      EXPECT_EQ(m->state(), Bytes{1});
+  }
+}
+
+TEST(Resume, KnownBehaviourALateSecondBuildOnTheLowerOfTwoMovesRewindsTheLog) {
+  // Known behaviour of the tie rule, kept here as a test so a change to it is seen (docs/KIT.md § When a move is
+  // final). Alice's two devices play different columns at one index; Bob builds on the higher-hash one and seven more
+  // moves follow on it. Then a move of Bob's other device, built on the lower-hash one while it was offline, arrives:
+  // both are built on, the lower hash stands, and the log from that index is replaced.
+  Fork f(std::make_shared<games::FourInARow>());
+  const Seat aliceSeat = 0;
+  // Alice moves first or Bob does; either way the fork is at Alice's first move.
+  if (f.a1->turn().seats.at(0) != aliceSeat) {
+    const uint8_t col = 6;
+    ASSERT_TRUE(f.b1->play(std::span(&col, 1)));
+    f.take(*f.b1, kBob);
+    for (Match* m : {&*f.a1, &*f.a2, &*f.b2})
+      f.give(*m, 0);
+  }
+  const uint64_t k = f.a1->length();
+  const uint8_t c0 = 0, c1 = 1;
+  ASSERT_TRUE(f.a1->play(std::span(&c0, 1)));
+  ASSERT_TRUE(f.a2->play(std::span(&c1, 1)));
+  const size_t m1 = f.take(*f.a1, kAlice), m2 = f.take(*f.a2, kAlice);
+  const bool firstLower = moveHashOf(f.sent[m1].second) < moveHashOf(f.sent[m2].second);
+  const size_t x = firstLower ? m1 : m2, p = firstLower ? m2 : m1;
+  Match& high = firstLower ? *f.a2 : *f.a1;
+  // Bob's second device sees only X and answers it, then goes offline.
+  f.giveOne(*f.b2, x);
+  const uint8_t c3 = 3;
+  ASSERT_TRUE(f.b2->play(std::span(&c3, 1)));
+  const size_t onX = f.take(*f.b2, kBob);
+  // Bob's first device sees only P and answers it; Alice (the device that made P) and Bob play seven more moves.
+  f.giveOne(*f.b1, p);
+  const uint8_t cols[] = {2, 4, 2, 4, 5, 5, 5};
+  const size_t before = f.sent.size();
+  for (int i = 0; i < 7; ++i) {
+    Match& mover = i % 2 == 0 ? *f.b1 : high;
+    ASSERT_TRUE(mover.play(std::span(&cols[i], 1))) << i;
+    f.take(mover, i % 2 == 0 ? kBob : kAlice);
+    f.give(i % 2 == 0 ? high : *f.b1, before);
+  }
+  ASSERT_EQ(high.length(), k + 8);
+  ASSERT_EQ(f.b1->length(), k + 8);
+  // Bob's offline device comes back with its move on X.
+  for (Match* m : {&high, &*f.b1}) {
+    f.giveOne(*m, x);
+    f.giveOne(*m, onX);
+  }
+  // Both moves at k are built on by Bob; X has the lower hash and stands: the seven moves after it are gone.
+  for (Match* m : {&high, &*f.b1}) {
+    EXPECT_EQ(m->length(), k + 2);
+    EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m));
+  }
 }
 
 TEST(Resume, FromAnOlderCopyLosesOnlyWhatCameAfterIt) {
