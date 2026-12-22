@@ -93,6 +93,7 @@ if(PP_PLAY_BUILD_TESTS)
     FetchContent_MakeAvailable(googletest)
   endif()
   add_executable(pp_play_test
+    tests/exchange_test.cpp
     tests/hash_test.cpp
     tests/match_test.cpp
     tests/record_test.cpp)
