@@ -17,7 +17,12 @@ ctest --test-dir build-fuzz -L fuzz --output-on-failure
 |---|---|---|
 | Any player, through the carrier | A record: `decode` (`play/Record.h`); what decodes encodes back to the same bytes | `record` |
 
+| Rules or log | What a target checks | Target |
+|---|---|---|
+| Four in a row (`play/games/FourInARow.h`) | Any moves, played twice from the same start, give the same state; the state keeps its size, one piece per move taken, and a turn exactly while the game goes on | `four_in_a_row` |
+| A match (`play/Match.h`) | Two devices act, cross and deliver late as the input says; everything sent, handed to fresh devices in the order sent and in reverse, settles on the same log length, state and outcome as both players' devices | `match` |
+
 ## Seeds
 
-`tests/fuzz/<target>/`, one input per file: the records of the tests' examples. An input kept after a fault is named
+`tests/fuzz/<target>/`, one input per file: the records of the tests' examples, and for the rules games played to a win, a draw and with refused moves. An input kept after a fault is named
 for what it found and stays.
