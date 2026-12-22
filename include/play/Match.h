@@ -51,6 +51,16 @@ public:
   static Roe<Match> open(std::span<const uint8_t> invitation, const PlayerId& from, std::shared_ptr<const Rules> rules,
                          PlayerId self);
 
+  /** The match again after this device restarted, from its invitation and the bytes `keep` gave (docs/KIT.md § What
+   *  a product keeps); the carrier's records then come in as on any device. An error when the kept bytes do not
+   *  decode, name another match or exceed their limits. */
+  static Roe<Match> resume(std::span<const uint8_t> invitation, std::span<const uint8_t> kept,
+                           std::shared_ptr<const Rules> rules, PlayerId self);
+
+  /** What this device must keep to go on after a restart: bytes the product stores beside the match, on this device
+   *  only, before anything in the outbox goes to the carrier. As private as the secrets in them. */
+  Bytes keep() const;
+
   /** A record the carrier brought from `from`. */
   Receipt receive(const PlayerId& from, std::span<const uint8_t> record);
 
@@ -64,8 +74,10 @@ public:
   Roe<void> offerDraw();
   Roe<void> acceptDraw();
 
-  /** The records to hand to the carrier, oldest first; taking them empties the outbox. */
+  /** The records to hand to the carrier, oldest first; taking them empties the outbox. Store `keep()` first. */
   std::vector<Bytes> takeOutbox();
+  /** Whether there are records to hand to the carrier. */
+  bool hasOutbox() const { return !outbox_.empty(); }
 
   const MatchId& id() const { return id_; }
   const Invitation& invitation() const { return invitation_; }
@@ -118,15 +130,33 @@ private:
   Turn turnAt(const Position& at) const;
   Fit fits(const Held& m, uint64_t index, const Position& at) const;
   Position apply(const Held& m, const Position& at) const;
-  void settle();
-  Position positionAt(uint64_t index) const;
+  // Settles the log again from `index` (no further than its head): what stands before it is unchanged.
+  void settleFrom(uint64_t index);
+  // After a record at `index` arrived or was made: it can change the move picked at the index before it.
+  void settleAround(uint64_t index) { settleFrom(index > 0 ? index - 1 : 0); }
+  const Position& positionAt(uint64_t index) const { return positions_.at(index); }
   Receipt add(const PlayerId& from, Bytes bytes, Move move);
   Roe<void> make(Action action, Bytes payload);
-  Roe<void> commitWith(const Digest& secret, Bytes choice);
+  // Commits to `secret` and `choice` (again, for the secret at `again`, after its commit lost its index).
+  Roe<void> commitWith(const Digest& secret, Bytes choice, std::optional<size_t> again);
   void resendLost();
   void startIfReady();
   const Acceptance* acceptanceFor(Seat seat, const Digest& hash) const;
   bool awaitsAcceptance(const Move& start) const;
+  // A secret this device committed to, and the commit moves made from it (one that lost its index is made again).
+  struct Secret {
+    Digest secret;
+    Bytes choice;
+    std::set<MoveHash> commits;
+  };
+  // On the settled log's evidence (src/Keep.cpp): a secret revealed for good, a secret none of whose commits can
+  // be on the log any more, either one finished with; a commit move that can no longer be on the log or made again.
+  bool revealed(const Secret& s) const;
+  bool deadCommit(const MoveHash& commit) const;
+  bool anotherSeatAfter(uint64_t index) const;
+  bool builtOnByAnother(uint64_t index) const;
+  bool finished(const Secret& s) const;
+  std::vector<MoveHash> ownStillMatter(const std::set<MoveHash>& hashes) const;
 
   std::shared_ptr<const Rules> rules_;
   Invitation invitation_;
@@ -137,14 +167,18 @@ private:
   std::map<Seat, std::map<Digest, Acceptance>> acceptances_;
   // Every move held, by index then hash.
   std::map<uint64_t, std::map<MoveHash, Held>> moves_;
-  std::set<MoveHash> own_;    // moves this device made
-  std::set<MoveHash> resent_; // own moves already made again after losing their index
-  std::vector<MoveHash> log_; // the settled log
-  Position position_;         // after the log
+  std::set<MoveHash> own_;          // moves this device made
+  std::set<MoveHash> resent_;       // own moves already made again after losing their index
+  std::vector<MoveHash> log_;       // the settled log
+  std::vector<Position> positions_; // before each index of the log, and after it: one more than the log
+  Position position_;               // after the log
   std::optional<MoveHash> outOfStep_;
-  std::optional<Digest> startSecret_;                      // this device's, as the inviter
-  std::map<uint64_t, std::pair<Digest, Bytes>> committed_; // this device's commitments, by exchange: secret, choice
+  uint64_t outOfStepIndex_ = 0;
+  std::optional<Digest> startSecret_; // this device's, as the inviter
+  std::vector<Secret> secrets_;       // this device's commitments not finished with, never replaced
   std::vector<Bytes> outbox_;
+
+  friend struct MatchProbe; // the tests' look inside (settling from index 0, to compare)
 };
 
 } // namespace pp::play

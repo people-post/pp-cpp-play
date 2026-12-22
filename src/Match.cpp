@@ -55,7 +55,7 @@ std::vector<Bytes> Rules::moves(std::span<const uint8_t>, Seat) const {
 }
 
 Match::Match(std::shared_ptr<const Rules> rules, Invitation invitation, MatchId id, PlayerId self)
-    : rules_(std::move(rules)), invitation_(std::move(invitation)), id_(id), selfId_(std::move(self)) {
+    : rules_(std::move(rules)), invitation_(std::move(invitation)), id_(id), selfId_(std::move(self)), positions_(1) {
   for (size_t i = 0; i < invitation_.players.size(); ++i) {
     if (invitation_.players[i] == selfId_) {
       self_ = static_cast<Seat>(i);
@@ -300,11 +300,17 @@ Match::Position Match::apply(const Held& m, const Position& at) const {
   return next;
 }
 
-void Match::settle() {
-  log_.clear();
-  outOfStep_.reset();
-  Position at;
-  for (uint64_t index = 0;; ++index) {
+void Match::settleFrom(uint64_t from) {
+  // What stands before `from` does not change: the moves there, what they build on, and the positions are the same.
+  from = std::min<uint64_t>(from, log_.size());
+  log_.resize(from);
+  if (positions_.empty())
+    positions_.emplace_back();
+  positions_.resize(from + 1);
+  if (outOfStep_ && outOfStepIndex_ >= from)
+    outOfStep_.reset();
+  Position at = positions_[from];
+  for (uint64_t index = from;; ++index) {
     const auto bucket = moves_.find(index);
     if (at.outcome || bucket == moves_.end()) {
       break;
@@ -320,6 +326,7 @@ void Match::settle() {
         fitting.push_back(&m);
       } else if (f == Fit::OutOfStep && !outOfStep_) {
         outOfStep_ = hash;
+        outOfStepIndex_ = index;
       }
     }
     if (fitting.empty()) {
@@ -345,12 +352,14 @@ void Match::settle() {
     });
     at = apply(*pick, at);
     log_.push_back(moveHashOf(pick->bytes));
+    positions_.push_back(at);
   }
   position_ = std::move(at);
 }
 
 Receipt Match::add(const PlayerId& from, Bytes bytes, Move move) {
   const MoveHash hash = moveHashOf(bytes);
+  const uint64_t arrived = move.index;
   auto& bucket = moves_[move.index];
   if (const auto it = bucket.find(hash); it != bucket.end()) {
     const bool known = it->second.senders.contains(from);
@@ -361,7 +370,7 @@ Receipt Match::add(const PlayerId& from, Bytes bytes, Move move) {
   } else {
     bucket.emplace(hash, Held{std::move(bytes), std::move(move), {from}});
   }
-  settle();
+  settleAround(arrived);
   if (std::find(log_.begin(), log_.end(), hash) != log_.end()) {
     return Receipt::Taken;
   }
@@ -413,14 +422,6 @@ bool Match::awaitsAcceptance(const Move& start) const {
   return false;
 }
 
-Match::Position Match::positionAt(uint64_t index) const {
-  Position at;
-  for (uint64_t i = 0; i < index && i < log_.size(); ++i) {
-    at = apply(moves_.at(i).at(log_[i]), at);
-  }
-  return at;
-}
-
 Receipt Match::receive(const PlayerId& from, std::span<const uint8_t> bytes) {
   auto record = decode(bytes);
   if (!record) {
@@ -445,7 +446,7 @@ Receipt Match::receive(const PlayerId& from, std::span<const uint8_t> bytes) {
       return Receipt::Refused;
     acceptances_[acc->seat].emplace(hash, *acc);
     startIfReady();
-    settle();
+    settleFrom(0);
     return Receipt::Taken;
   }
   if (std::holds_alternative<Invitation>(*record)) {
@@ -489,6 +490,9 @@ void Match::startIfReady() {
 }
 
 Roe<void> Match::make(Action action, Bytes payload) {
+  if (outbox_.size() >= limit::kKeptEntries) {
+    return Error("the outbox is full: hand it to the carrier first");
+  }
   Move move;
   move.match = id_;
   move.index = log_.size();
@@ -508,7 +512,7 @@ Roe<void> Match::make(Action action, Bytes payload) {
   }
   own_.insert(hash);
   moves_[move.index].emplace(hash, std::move(held));
-  settle();
+  settleAround(move.index);
   outbox_.push_back(std::move(*bytes));
   return {};
 }
@@ -529,12 +533,10 @@ void Match::resendLost() {
       // A commitment names the index its exchange began at. A commit that lost the exchange's first index to a move
       // outside the exchange (a draw offer) finds it beginning later: commit again to the same secret and choice
       // against the exchange as the log has it now.
-      for (auto it = committed_.begin(); it != committed_.end(); ++it) {
-        const Digest c = commitmentOf(id_, it->first, self_, it->second.first, it->second.second);
-        if (std::equal(c.begin(), c.end(), m.move.payload.begin(), m.move.payload.end())) {
-          const auto kept = std::move(it->second);
-          committed_.erase(it);
-          (void)commitWith(kept.first, kept.second);
+      // The secret is kept, whether or not the commit made again fits: it goes only when used or unusable.
+      for (size_t i = 0; i < secrets_.size(); ++i) {
+        if (secrets_[i].commits.contains(hash)) {
+          (void)commitWith(secrets_[i].secret, secrets_[i].choice, i);
           return;
         }
       }
@@ -553,6 +555,8 @@ Roe<void> Match::accept(RandomSource& random) {
   Acceptance acc;
   acc.match = id_;
   acc.seat = self_;
+  if (outbox_.size() >= limit::kKeptEntries)
+    return Error("the outbox is full: hand it to the carrier first");
   random.fill(acc.secret);
   auto bytes = encode(acc);
   if (!bytes)
@@ -569,28 +573,52 @@ Roe<void> Match::play(std::span<const uint8_t> move) {
 Roe<void> Match::commit(std::span<const uint8_t> choice, RandomSource& random) {
   Digest secret{};
   random.fill(secret);
-  return commitWith(secret, Bytes(choice.begin(), choice.end()));
+  return commitWith(secret, Bytes(choice.begin(), choice.end()), std::nullopt);
 }
 
-Roe<void> Match::commitWith(const Digest& secret, Bytes choice) {
+Roe<void> Match::commitWith(const Digest& secret, Bytes choice, std::optional<size_t> again) {
+  // Secrets this device is done with go first, so the limit counts only those that may still be needed.
+  const bool remaking = again.has_value();
+  std::erase_if(secrets_, [this](const Secret& s) { return finished(s); });
+  again.reset();
+  for (size_t i = 0; remaking && i < secrets_.size(); ++i)
+    if (secrets_[i].secret == secret && secrets_[i].choice == choice)
+      again = i;
+  if (remaking && !again)
+    return Error("the secret is finished with");
+  if (again) // a commit that can no longer be on the log need not be kept
+    std::erase_if(secrets_[*again].commits, [this](const MoveHash& h) { return deadCommit(h); });
+  if (again ? secrets_[*again].commits.size() >= limit::kCommitsPerSecret : secrets_.size() >= limit::kKeptEntries)
+    return Error("too many commitments kept");
   const uint64_t exchange = position_.exchange ? position_.exchange->begun : log_.size();
   const Digest c = commitmentOf(id_, exchange, self_, secret, choice);
   if (auto r = make(Action::Commit, Bytes(c.begin(), c.end())); !r) {
     return r;
   }
-  committed_[exchange] = {secret, std::move(choice)};
+  const MoveHash made = moveHashOf(outbox_.back());
+  if (again) {
+    secrets_[*again].commits.insert(made);
+  } else {
+    secrets_.push_back(Secret{secret, std::move(choice), {made}});
+  }
   return {};
 }
 
 Roe<void> Match::reveal() {
   if (!position_.exchange)
     return Error("no exchange to reveal in");
-  const auto it = committed_.find(position_.exchange->begun);
-  if (it == committed_.end())
-    return Error("this device made no commitment in this exchange");
-  Bytes payload(it->second.first.begin(), it->second.first.end());
-  payload.insert(payload.end(), it->second.second.begin(), it->second.second.end());
-  return make(Action::Reveal, std::move(payload));
+  const auto mine = position_.exchange->commitments.find(self_);
+  if (mine == position_.exchange->commitments.end())
+    return Error("this seat has not committed in this exchange");
+  // The secret whose commitment, for this exchange, is the one on the log.
+  for (const Secret& s : secrets_) {
+    if (commitmentOf(id_, position_.exchange->begun, self_, s.secret, s.choice) != mine->second)
+      continue;
+    Bytes payload(s.secret.begin(), s.secret.end());
+    payload.insert(payload.end(), s.choice.begin(), s.choice.end());
+    return make(Action::Reveal, std::move(payload));
+  }
+  return Error("this device holds no secret for this seat's commitment");
 }
 
 Roe<void> Match::giveUp() {
