@@ -104,7 +104,9 @@ struct Seats {
       give(m, 0);
   }
   // Another device of seat k's person, holding nothing but the invitation.
-  Match fresh(size_t k) const { return std::move(*Match::open(invitation, people[0], rules, people[k], seedOf(people[k]))); }
+  Match fresh(size_t k) const {
+    return std::move(*Match::open(invitation, people[0], rules, people[k], seedOf(people[k])));
+  }
   // Seat k's device's outbox, sent; the index in `sent` of the last record.
   size_t take(size_t k) { return take(seat[k], k); }
   size_t take(Match& m, size_t k) {
@@ -244,6 +246,66 @@ TEST(Ending, AMatchComesBackOnlyWhenEverySeatPlaysOn) {
       }
     }
   }
+}
+
+TEST(Ending, EndMovesAfterNoStepOrInAnotherStateDoNotPushOutTheRealOne) {
+  // Alice makes four end moves at the open index whose `previous` names no step anyone holds, and four whose state is
+  // not the log's, then her real one. A device given the false ones first and one given the real one first both hold
+  // the real one: the false ones are not held. With Bob's, the match ends on both.
+  Seats s(3);
+  s.rounds(2);
+  const uint64_t k = s.seat[0].length();
+  std::vector<Bytes> sham;
+  for (uint8_t v = 1; v <= 8; ++v) {
+    Move m;
+    m.match = s.seat[0].id();
+    m.index = k;
+    m.seat = 0;
+    m.action = Action::End;
+    m.previous.bytes.fill(v);
+    m.state.bytes.fill(v);
+    if (v > 4) // after the real step, in another state
+      m.previous = MatchProbe::logAt(s.seat[0], k - 1);
+    sham.push_back(*encode(m));
+  }
+  ASSERT_TRUE(s.seat[0].end());
+  const Bytes real = s.seat[0].takeOutbox().front();
+  ASSERT_TRUE(s.seat[1].end());
+  const Bytes bobs = s.seat[1].takeOutbox().front();
+  Match x = s.fresh(2), y = s.fresh(2);
+  s.give(x, 0);
+  s.give(y, 0);
+  for (const Bytes& b : sham)
+    EXPECT_EQ(x.receive(testing::kAlice, b), Receipt::Refused);
+  x.receive(testing::kAlice, real);
+  y.receive(testing::kAlice, real);
+  for (const Bytes& b : sham)
+    EXPECT_EQ(y.receive(testing::kAlice, b), Receipt::Refused);
+  for (Match* m : {&x, &y}) {
+    m->receive(testing::kBob, bobs);
+    EXPECT_EQ(m->outcome(), ended({0, 1, 2}));
+  }
+}
+
+TEST(Ending, AnEndMoveAfterAStepNotYetHeldIsTakenWhenGivenAgain) {
+  // An end move that comes before the step it follows is refused for now, as a far-ahead record is; given again once
+  // the device holds that step, it counts.
+  Seats s(3);
+  s.rounds(2);
+  const size_t before = s.sent.size() - 1;
+  s.rounds(1);
+  ASSERT_TRUE(s.seat[0].end());
+  const size_t a = s.take(0);
+  ASSERT_TRUE(s.seat[1].end());
+  const size_t b = s.take(1);
+  Match d = s.fresh(2);
+  for (size_t i = 0; i <= before; ++i)
+    d.receive(s.sent[i].first, s.sent[i].second);
+  EXPECT_EQ(d.receive(s.sent[a].first, s.sent[a].second), Receipt::Refused);
+  EXPECT_EQ(d.receive(s.sent[b].first, s.sent[b].second), Receipt::Refused);
+  s.give(d, 0);
+  EXPECT_EQ(d.outcome(), ended({0, 1, 2}));
+  EXPECT_EQ(d.length(), 4u);
 }
 
 TEST(Ending, AnEndingUnderStepsEverySeatBuiltIsVoid) {

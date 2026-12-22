@@ -164,7 +164,7 @@ What a device holds of a match besides its log is bounded too, so that no one ca
 | who sends a move | only the person of the move's seat; a move from anyone else is refused |
 | how far ahead | a move's `index` at most 64 past the log's length; one further is refused for now, and the carrier brings it again once the log has caught up |
 | one seat at one index | 4 moves held (a person's devices, and a move made again after losing its index), end moves not counted; a further different one is refused |
-| one seat's end moves at one index | 4 held, apart from its other moves (one per step before; an honest seat makes one); a further different one is refused |
+| one seat's end moves at one index | held only after the log's step below and fitting there (its state); one after a step not held, or in another state, is refused for now and taken when the carrier gives it again. 4 held, apart from its other moves: one per step the log has had below, so passing 4 takes the log below changing that often |
 | acceptances of one seat | 4 held; a further different one is refused |
 
 A person's devices make one acceptance, so an honest seat never comes near the acceptance limit. Moves at one index

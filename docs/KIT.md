@@ -202,7 +202,9 @@ A step a seat does not complete may end the match (pp-specs PL014): `Match::end(
 naming no seats) at the step open at the head of the log. It is not a move that competes at its index: the log is
 settled as though no end moves were held, and end moves are not weighed and add no changes of seat; an ending then
 stops the log. A seat's devices make the same end move there, so a seat has one end move at an index after a given
-step; they are held apart from its other moves ([FORMAT.md](FORMAT.md) § Limits).
+step. An end move is held only after the log's step below it and in its state; one that comes before that step, or
+fits nothing, is refused for now and taken when given again, as a far-ahead record is. End moves are held apart from
+a seat's other moves ([FORMAT.md](FORMAT.md) § Limits), so end moves made after no step cannot push out a real one.
 
 - **When an ending is complete.** End moves at one index, after the log's step before it, from at least two seats. The
   kit does not check that any seat was missing, so any two seats can end a match of more than two at its top; the rules
@@ -337,8 +339,9 @@ commitment while 64 choices are in play.
     close it, if that still bounds what one sender can make a device keep.
 
   The second is the candidate. A change to what is held is a format change, to settle before the format freezes,
-  with the carrier's giving again stated as a requirement. End moves are held apart, 4 per seat at one index: an honest
-  seat makes one there (after the log's step before), so only a seat ending on more than four branches at one index
-  reaches the same gap, and it can make devices disagree whether its own ending is complete.
+  with the carrier's giving again stated as a requirement. End moves are held apart, 4 per seat at one index, and only
+  after the log's step below in its state: a seat has one per step the log has had there, so passing 4 takes the log
+  below changing more than four times, which is this same point, reached through the moves below
+  (`EndMovesAfterNoStepOrInAnotherStateDoNotPushOutTheRealOne`).
 - **The seed in memory** is plain bytes (`Seed`); it moves to pp-cpp-common's type for secret bytes, wiped when freed,
   once that exists.

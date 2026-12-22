@@ -723,6 +723,16 @@ Receipt Match::receive(const PlayerId& from, std::span<const uint8_t> bytes) {
       move.index > log_.size() + limit::kAheadOfLog) {
     return Receipt::Refused;
   }
+  // An end move is held only after the log's step below it, and only where it fits there: one after a step the device
+  // does not hold, or with another state, is refused for now and taken when the carrier gives it again (docs/FORMAT.md
+  // § Limits). So the end moves a seat can have held at an index are one per step the log has had below it.
+  if (move.action == Action::End) {
+    if (move.index == 0 || move.index > log_.size() || log_[move.index - 1].hash != move.previous)
+      return Receipt::Refused;
+    const Held held{{}, move, {from}};
+    if (fits(held, move.index, positions_[move.index]) != Fit::Yes)
+      return Receipt::Refused;
+  }
   if (const auto bucket = moves_.find(move.index); bucket != moves_.end()) {
     const MoveHash hash = moveHashOf(bytes);
     // End moves are counted apart from the others: one seat's moves at an index never push out its end move.
