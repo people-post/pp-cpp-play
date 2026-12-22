@@ -343,6 +343,72 @@ TEST(Match, OneSeatsMovesHeldAtOneIndexAreBounded) {
   EXPECT_EQ(other.length(), matchOf(t, seat == matchOf(t, 0).self() ? 0 : 1).length() + 1);
 }
 
+// The plays the mover's person could make at the next index, from devices of theirs, highest hash last.
+std::vector<std::pair<MoveHash, Bytes>> playsOf(const Table& t, const PlayerId& person) {
+  std::vector<std::pair<MoveHash, Bytes>> plays;
+  for (uint8_t column = 0; column < 7; ++column) {
+    Match device = aDeviceOf(t, person);
+    EXPECT_TRUE(device.play(std::span(&column, 1)));
+    Bytes b = device.takeOutbox().back();
+    plays.emplace_back(moveHashOf(b), std::move(b));
+  }
+  std::sort(plays.begin(), plays.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  return plays;
+}
+
+TEST(Match, MovesPastTheLimitDoNotPushOutAMoveTheOtherSeatBuiltOn) {
+  // A seat plays, the other seat builds on it, and the seat then makes four more moves at that index, each with a
+  // lower hash. The move built on stays: past the limit a move is refused, never put in place of one held. (A rule
+  // holding the lowest hashes, whatever their order, would push it out here and undo the other seat's move:
+  // docs/KIT.md § Open.)
+  Table t = testing::aStartedMatch(std::make_shared<games::FourInARow>());
+  const Seat seat = matchOf(t, 0).turn().seats.at(0);
+  const size_t moverAt = seat == matchOf(t, 0).self() ? 0 : 1;
+  const PlayerId person = matchOf(t, moverAt).invitation().players[seat];
+  Match& other = matchOf(t, 1 - moverAt);
+  const auto plays = playsOf(t, person);
+  const auto& played = plays.back();
+  const uint64_t k = other.length();
+  ASSERT_NE(other.receive(person, played.second), Receipt::Refused);
+  const uint8_t three = 3;
+  ASSERT_TRUE(other.play(std::span(&three, 1)));
+  ASSERT_EQ(other.length(), k + 2);
+  for (size_t i = 0; i < limit::kHeldPerSeat; ++i)
+    (void)other.receive(person, plays[i].second);
+  EXPECT_EQ(MatchProbe::logAt(other, k), played.first);
+  EXPECT_EQ(other.length(), k + 2) << "the other seat's move stands";
+}
+
+TEST(Match, AMoveRefusedPastTheLimitStaysRefusedThoughItWasBuiltOn) {
+  // Known limit (docs/FORMAT.md § Limits, KIT.md § Open). The same five moves of one seat at one index, and an answer
+  // of the other person's to the highest. A device that had that move first holds it and its answer; one that had the
+  // other four first refuses it, again when given it again after the answer, so the two settle differently.
+  Table t = testing::aStartedMatch(std::make_shared<games::FourInARow>());
+  const Seat seat = matchOf(t, 0).turn().seats.at(0);
+  const PlayerId person = matchOf(t, 0).invitation().players[seat];
+  const PlayerId otherPerson = person == kAlice ? kBob : kAlice;
+  const auto plays = playsOf(t, person);
+  const auto& played = plays.back();
+  Match first = aDeviceOf(t, otherPerson);
+  ASSERT_NE(first.receive(person, played.second), Receipt::Refused);
+  const uint64_t k = first.length() - 1;
+  const uint8_t three = 3;
+  ASSERT_TRUE(first.play(std::span(&three, 1)));
+  const Bytes answer = first.takeOutbox().back();
+  Match late = aDeviceOf(t, otherPerson);
+  for (size_t i = 0; i < limit::kHeldPerSeat; ++i)
+    ASSERT_NE(late.receive(person, plays[i].second), Receipt::Refused);
+  EXPECT_EQ(late.receive(person, played.second), Receipt::Refused);
+  (void)late.receive(otherPerson, answer);
+  EXPECT_EQ(late.receive(person, played.second), Receipt::Refused) << "given again, after its answer";
+  for (size_t i = 0; i < limit::kHeldPerSeat; ++i)
+    (void)first.receive(person, plays[i].second);
+  EXPECT_EQ(MatchProbe::logAt(first, k), played.first);
+  EXPECT_EQ(first.length(), k + 2);
+  EXPECT_NE(MatchProbe::logAt(late, k), played.first);
+  EXPECT_EQ(late.length(), k + 1) << "the two devices settle differently";
+}
+
 TEST(Match, AMoveTooFarPastTheLogOrFromSomeoneNotPlayingIsRefused) {
   Table t = aStartedMatch();
   Match& alice = matchOf(t, 0);

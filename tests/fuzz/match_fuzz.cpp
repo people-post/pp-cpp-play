@@ -46,6 +46,11 @@ using testing::seedOf;
 
 constexpr size_t kDevices = 3;
 
+// A record the match stored (Taken, Kept, Held, OutOfStep): what makes exchange() go round again.
+bool isNew(Receipt r) {
+  return r == Receipt::Taken || r == Receipt::Kept || r == Receipt::Held || r == Receipt::OutOfStep;
+}
+
 struct Sent {
   size_t from; // device index
   Bytes record;
@@ -176,6 +181,23 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     collect();
   }
   deliver();
+  // As exchange() does: every device is given every record again until a pass brings nothing new and sends nothing (a
+  // move refused for now, too far past the log, is held once the log has grown; a device may make an own move again).
+  // A pass that brings something new stores a record on a device that did not hold it, so there are at most as many
+  // as devices times records.
+  for (size_t pass = 0;; ++pass) {
+    if (pass > kDevices * sent.size())
+      std::abort();
+    const size_t before = sent.size();
+    bool fresh = false;
+    for (size_t d = 0; d < kDevices; ++d)
+      for (const Sent& s : sent)
+        fresh = isNew(devices[d]->receive(people[s.from], s.record)) || fresh;
+    collect();
+    if (!fresh && sent.size() == before)
+      break;
+    deliver();
+  }
 
   // Each settled from the index a record changed; settling from index 0 gives the same.
   for (auto& d : devices)
@@ -203,13 +225,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     auto fresh = Match::open(invitation, kAlice, rules, kBob, seedOf(kBob));
     if (!fresh)
       std::abort();
-    // A move more than kAheadOfLog past the log is refused, and a carrier hands what it keeps again: pass over every
-    // record until the log stops growing (in reverse, a log past that limit is held only after a pass).
-    for (uint64_t before = ~uint64_t{0}; before != fresh->length();) {
-      before = fresh->length();
+    // Passes over every record until one brings nothing new, as exchange() does (in reverse, a log past kAheadOfLog
+    // is held only after a pass).
+    for (bool more = true; more;) {
+      more = false;
       for (size_t k = 0; k < sent.size(); ++k) {
         const Sent& s = sent[reversed ? sent.size() - 1 - k : k];
-        (void)fresh->receive(people[s.from], s.record);
+        more = isNew(fresh->receive(people[s.from], s.record)) || more;
       }
     }
     if (!same(*fresh, *devices[2]) || !MatchProbe::settlesAsFromZero(*fresh))
