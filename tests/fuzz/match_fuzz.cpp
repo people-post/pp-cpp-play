@@ -1,6 +1,8 @@
-// A match of four in a row between two devices (PL002, PL003, PL007), driven by the input, one byte a step:
+// A match between two devices (PL002, PL003, PL007), of four in a row or of chance rounds as the first byte says
+// (even, odd), driven by the rest of the input, one byte a step:
 //
-//   0x00–0x7f   the first device acts on what is due: accepts, or plays column (byte % 8; 7 is refused)
+//   0x00–0x7f   the first device acts on what is due: accepts, plays column (byte % 8; 7 is refused), commits or
+//               reveals
 //   0x80–0xef   the same for the second device
 //   0xf0–0xf5   a device (even: the first) gives up, offers a draw, or accepts one
 //   0xf6–0xfb   the carrier: every record sent so far reaches the other device
@@ -13,6 +15,7 @@
 
 #include "play/Match.h"
 #include "play/games/FourInARow.h"
+#include "../games.h"
 #include "../probe.h"
 
 #include <cstddef>
@@ -56,6 +59,12 @@ void act(Match& m, uint8_t byte, RandomSource& random) {
       (void)m.play(std::span(&column, 1));
       break;
     }
+    case Due::Commit:
+      (void)m.commit({}, random);
+      break;
+    case Due::Reveal:
+      (void)m.reveal();
+      break;
     default:
       break;
   }
@@ -68,7 +77,16 @@ bool same(const Match& a, const Match& b) {
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-  auto rules = std::make_shared<const games::FourInARow>();
+  // The first byte picks the game: four in a row (open turns), or chance rounds (commit and reveal every round).
+  if (size == 0)
+    return 0;
+  std::shared_ptr<const Rules> rules;
+  if (data[0] % 2 == 0)
+    rules = std::make_shared<const games::FourInARow>();
+  else
+    rules = std::make_shared<const testing::ChanceRounds>();
+  ++data;
+  --size;
   const PlayerId people[2] = {kAlice, kBob};
   Counting random[2] = {Counting{1}, Counting{100}};
 
@@ -89,8 +107,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   size_t delivered = 0;
   auto collect = [&] {
     for (size_t d = 0; d < 2; ++d) {
-      if (devices[d]->hasOutbox())
-        stored[d] = devices[d]->keep(); // kept before sent
+      if (devices[d]->hasOutbox()) {
+        stored[d] = devices[d]->keep(); // kept before sent; never what resume refuses
+        if (!Match::resume(invitation, stored[d], rules, people[d]))
+          std::abort();
+      }
       for (Bytes& b : devices[d]->takeOutbox())
         sent.push_back({d, std::move(b)});
     }

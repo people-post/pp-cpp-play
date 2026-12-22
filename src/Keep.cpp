@@ -2,7 +2,7 @@
 // `Match::resume`. The bytes are this device's own; they never travel.
 //
 //   u8 version (1) · 32 match · u8 has start secret [· 32 secret]
-//   · u64 n, n × (u64 exchange · 32 secret · bytes choice)     the commitments not done with
+//   · u64 n, n × (32 secret · bytes choice · u64 m, m × 32)    the secrets not finished with, and their commits
 //   · u64 n, n × 32                                              own moves that may still be made again
 //   · u64 n, n × 32                                              of those, the ones already made again
 //   · u64 n, n × bytes                                           the outbox
@@ -20,24 +20,52 @@ constexpr uint8_t kKeptVersion = 1;
 
 } // namespace
 
-bool Match::doneWith(const Digest& secret, const Bytes& choice) const {
-  // On the log's evidence alone (never on what has not come yet): this device's reveal of it is on the log, the
-  // exchange it was in has ended, and a move of another seat stands after it, so it is final (docs/KIT.md § The log).
-  Bytes payload(secret.begin(), secret.end());
-  payload.insert(payload.end(), choice.begin(), choice.end());
+bool Match::revealed(const Secret& secret) const {
+  // This device's reveal of it is on the log, the exchange it was in has ended, and a move of another seat stands
+  // after it, so it is final (docs/KIT.md § The log).
+  Bytes payload(secret.secret.begin(), secret.secret.end());
+  payload.insert(payload.end(), secret.choice.begin(), secret.choice.end());
   for (uint64_t i = 0; i < log_.size(); ++i) {
     const Move& m = moves_.at(i).at(log_[i]).move;
     if (m.seat != self_ || m.action != Action::Reveal || m.payload != payload)
       continue;
     if (position_.exchange && position_.exchange->begun <= i)
       return false; // its exchange is still open
-    for (uint64_t j = i + 1; j < log_.size(); ++j) {
-      if (moves_.at(j).at(log_[j]).move.seat != self_)
-        return true;
-    }
-    return false;
+    return anotherSeatAfter(i);
   }
   return false;
+}
+
+bool Match::anotherSeatAfter(uint64_t index) const {
+  for (uint64_t j = index + 1; j < log_.size(); ++j) {
+    if (moves_.at(j).at(log_[j]).move.seat != self_)
+      return true;
+  }
+  return false;
+}
+
+bool Match::deadCommit(const MoveHash& commit) const {
+  // Held at an index the log has passed for good, not the one picked there, and not to be made again: it lost at an
+  // index before the latest (only the latest's are made again), or it already was, and a move of another seat stands
+  // after it. One not held (not received back yet) may still come: not dead.
+  for (const auto& [index, bucket] : moves_) {
+    if (!bucket.contains(commit))
+      continue;
+    if (index >= log_.size() || log_[index] == commit)
+      return false;
+    const bool again = index + 1 == log_.size() && !resent_.contains(commit);
+    return !again && anotherSeatAfter(index);
+  }
+  return false;
+}
+
+bool Match::finished(const Secret& s) const {
+  // Used: revealed for good. Or unusable: every commit made from it is dead (another device of this person, say,
+  // committed for the seat in that exchange).
+  if (revealed(s))
+    return true;
+  return !s.commits.empty() &&
+         std::all_of(s.commits.begin(), s.commits.end(), [this](const MoveHash& h) { return deadCommit(h); });
 }
 
 std::vector<MoveHash> Match::ownStillMatter(const std::set<MoveHash>& hashes) const {
@@ -64,16 +92,22 @@ Bytes Match::keep() const {
   ar& static_cast<uint8_t>(start ? 1 : 0);
   if (start)
     ar&* startSecret_;
-  std::vector<std::pair<uint64_t, const std::pair<Digest, Bytes>*>> open;
-  for (const auto& [exchange, sc] : committed_) {
-    if (!doneWith(sc.first, sc.second))
-      open.emplace_back(exchange, &sc);
+  std::vector<const Secret*> open;
+  for (const Secret& sc : secrets_) {
+    if (!finished(sc))
+      open.push_back(&sc);
   }
   ar& static_cast<uint64_t>(open.size());
-  for (const auto& [exchange, sc] : open) {
-    ar & exchange;
-    ar & sc->first;
-    ar & sc->second;
+  for (const Secret* sc : open) {
+    ar & sc->secret;
+    ar & sc->choice;
+    std::vector<const MoveHash*> commits;
+    for (const MoveHash& h : sc->commits)
+      if (!deadCommit(h))
+        commits.push_back(&h);
+    ar& static_cast<uint64_t>(commits.size());
+    for (const MoveHash* h : commits)
+      ar & h->bytes;
   }
   for (const auto* set : {&own_, &resent_}) {
     const auto hashes = ownStillMatter(*set);
@@ -125,15 +159,19 @@ Roe<Match> Match::resume(std::span<const uint8_t> invitation, std::span<const ui
   if (ar.failed() || n > limit::kKeptEntries)
     return refused("commitments");
   for (uint64_t i = 0; i < n; ++i) {
-    uint64_t exchange = 0;
-    Digest secret{};
-    Bytes choice;
-    ar & exchange;
-    ar & secret;
-    ar & choice;
-    if (ar.failed() || choice.size() > limit::kSealedBytes)
+    Secret sc;
+    uint64_t commits = 0;
+    ar & sc.secret;
+    ar & sc.choice;
+    ar & commits;
+    if (ar.failed() || sc.choice.size() > limit::kSealedBytes || commits == 0 || commits > limit::kCommitsPerSecret)
       return refused("a commitment");
-    m.committed_[exchange] = {secret, std::move(choice)};
+    for (uint64_t k = 0; k < commits; ++k) {
+      MoveHash h;
+      ar & h.bytes;
+      sc.commits.insert(h);
+    }
+    m.secrets_.push_back(std::move(sc));
   }
   for (auto* set : {&m.own_, &m.resent_}) {
     ar & n;

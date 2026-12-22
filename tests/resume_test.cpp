@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <set>
+#include <vector>
 
 namespace pp::play {
 namespace {
@@ -28,9 +30,12 @@ struct Phone {
   std::optional<Match> match;
   Bytes stored;
 
-  void store(std::span<const uint8_t> kept) { stored.assign(kept.begin(), kept.end()); }
+  bool store(std::span<const uint8_t> kept) {
+    stored.assign(kept.begin(), kept.end());
+    return true;
+  }
   void exchange() {
-    play::exchange(*match, *carrier, [this](std::span<const uint8_t> kept) { store(kept); });
+    ASSERT_TRUE(play::exchange(*match, *carrier, [this](std::span<const uint8_t> kept) { return store(kept); }));
   }
   void die() { match.reset(); }
 };
@@ -121,7 +126,7 @@ TEST(Resume, ADeviceThatDiedBetweenStoringAndSendingSendsTheSameAgain) {
   Counting secret{60};
   ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1), secret));
   // What exchange does, cut short: stored, taken, and the device dies before the carrier has it.
-  t.alice.store(t.alice.match->keep());
+  (void)t.alice.store(t.alice.match->keep());
   (void)t.alice.match->takeOutbox();
   t.alice.die();
   t.resume(t.alice);
@@ -145,7 +150,7 @@ TEST(Resume, AfterARoundThatMadeACommitmentAgainForALaterExchange) {
     Counting secret{seed};
     ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1), secret));
     ASSERT_TRUE(t.bob.match->offerDraw());
-    t.alice.store(t.alice.match->keep());
+    (void)t.alice.store(t.alice.match->keep());
     const Bytes commit = t.alice.match->takeOutbox().front();
     const Bytes offer = t.bob.match->takeOutbox().front();
     if (!(moveHashOf(offer) < moveHashOf(commit)))
@@ -187,7 +192,7 @@ TEST(Resume, ARevealThatEndedTheExchangeAndLostItsIndexIsMadeAgainWithoutTheSecr
       ASSERT_TRUE(t.alice.match->reveal());
       ASSERT_TRUE(t.bob.match->offerDraw());
       const Bytes offer = t.bob.match->takeOutbox().front();
-      t.alice.store(t.alice.match->keep());
+      (void)t.alice.store(t.alice.match->keep());
       const Bytes reveal = t.alice.match->takeOutbox().front();
       if (!(moveHashOf(offer) < moveHashOf(reveal)))
         continue;
@@ -205,6 +210,101 @@ TEST(Resume, ARevealThatEndedTheExchangeAndLostItsIndexIsMadeAgainWithoutTheSecr
     }
     ASSERT_TRUE(found) << "no secret found that loses to the draw offer";
   }
+}
+
+TEST(Resume, SecretsAnotherDeviceOfThePersonMadeUnusableAreDropped) {
+  // Both of Alice's devices commit in every one of a hundred chance exchanges, as a product does by itself; only one
+  // commitment of her seat stands in each, so the other device never reveals its secret. Those go once the log shows
+  // for good they cannot be used: the device keeps few, can always commit, and what it keeps always resumes.
+  auto rules = std::make_shared<testing::ChanceRounds>();
+  InMemoryTable table;
+  Counting random{1};
+  auto invited = Match::invite(rules, {kAlice, kBob}, kAlice, {}, random);
+  ASSERT_TRUE(invited);
+  std::vector<Phone> phones;
+  phones.push_back(Phone{kAlice, table.carrierFor(kAlice), std::move(*invited), {}});
+  phones[0].exchange();
+  const Bytes invitation = phones[0].carrier->kept(phones[0].match->id()).front().record;
+  for (const PlayerId& person : {kAlice, kBob}) {
+    auto opened = Match::open(invitation, kAlice, rules, person);
+    ASSERT_TRUE(opened);
+    phones.push_back(Phone{person, table.carrierFor(person), std::move(*opened), {}});
+  }
+  Counting secrets{100};
+  ASSERT_TRUE(phones[2].match->accept(secrets));
+  auto round = [&] {
+    for (int k = 0; k < 3; ++k)
+      for (Phone& p : phones)
+        p.exchange();
+  };
+  round();
+  size_t largest = 0;
+  for (int i = 0; i < 300 && !phones[2].match->outcome(); ++i) {
+    for (Phone& p : phones) {
+      if (p.match->due() == Due::Commit) {
+        ASSERT_TRUE(p.match->commit({}, secrets)) << p.person.value << " in round " << i;
+      }
+    }
+    round();
+    for (Phone& p : phones) {
+      if (p.match->due() == Due::Reveal)
+        (void)p.match->reveal(); // the device whose commitment did not stand has nothing to reveal
+    }
+    round();
+    for (Phone& p : phones) {
+      largest = std::max(largest, MatchProbe::secrets(*p.match));
+      ASSERT_TRUE(Match::resume(invitation, p.match->keep(), rules, p.person)) << "round " << i;
+    }
+  }
+  ASSERT_TRUE(phones[2].match->outcome());
+  EXPECT_EQ(phones[0].match->state(), Bytes{100});
+  EXPECT_EQ(phones[1].match->state(), Bytes{100});
+  EXPECT_LE(largest, 3u);
+}
+
+TEST(Resume, ACommitRightAfterResumeBesideOneStillInTheOutboxCanBeRevealedWhicheverStands) {
+  // Misuse: after resuming, the product lets the player commit before exchanging, while the commitment made before
+  // the restart is still in the outbox. Both reach the same index; whichever stands, this device holds its secret.
+  const uint8_t two = 2;
+  std::set<std::pair<uint8_t, uint8_t>> outcomes; // the points after the round
+  for (uint8_t seed = 1; seed <= 12; ++seed) {
+    Table t(std::make_shared<HighCard>());
+    t.start();
+    Counting secret{seed};
+    ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1), secret));
+    (void)t.alice.store(t.alice.match->keep());
+    (void)t.alice.match->takeOutbox(); // died before sending
+    t.alice.die();
+    t.resume(t.alice);
+    for (const Carried& c : t.alice.carrier->kept(t.alice.match->id())) // records in, nothing sent yet
+      (void)t.alice.match->receive(c.from, c.record);
+    ASSERT_TRUE(t.alice.match->commit(std::span(&two, 1), secret));
+    t.both();
+    Counting bobSecret{200};
+    ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1), bobSecret));
+    t.both();
+    ASSERT_TRUE(t.alice.match->reveal()) << "seed " << int(seed);
+    ASSERT_TRUE(t.bob.match->reveal());
+    t.both();
+    EXPECT_EQ(t.alice.match->state(), t.bob.match->state());
+    outcomes.insert({t.alice.match->state()[2], t.alice.match->state()[3]});
+  }
+  EXPECT_EQ(outcomes.size(), 2u) << "both commitments stood in some seed"; // 7 beats 3 (1, 0); 2 loses (0, 1)
+}
+
+TEST(Resume, AStoreThatFailsSendsNothingAndTheNextExchangeSendsTheSame) {
+  Table t(std::make_shared<HighCard>());
+  t.start();
+  Counting secret{60};
+  ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1), secret));
+  const size_t before = t.onTable();
+  const auto failed = exchange(*t.alice.match, *t.alice.carrier, [](std::span<const uint8_t>) { return false; });
+  EXPECT_FALSE(failed);
+  EXPECT_EQ(t.onTable(), before);
+  EXPECT_TRUE(t.alice.match->hasOutbox());
+  t.alice.exchange();
+  EXPECT_EQ(t.onTable(), before + 1);
+  EXPECT_FALSE(t.alice.match->hasOutbox());
 }
 
 TEST(Resume, FromAnOlderCopyLosesOnlyWhatCameAfterIt) {

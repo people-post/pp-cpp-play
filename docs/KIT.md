@@ -118,18 +118,22 @@ Two things, each in its own place:
 - **What this device must keep to go on** (`Match::keep`): bytes the product stores beside the match, on this device
   only. They hold what no record carries:
   - the inviter's start secret, until index 0 is on the log;
-  - each commitment this device made whose exchange has not ended on the log: the exchange, the secret and the choice;
+  - each secret this device committed to and is not finished with (below): the secret, the choice, and the commit
+    moves made from it;
   - the hashes of this device's own moves at the log's latest index, and of those already made again after losing it
     (so a restarted device makes a lost move again exactly as it would have; an own move at an earlier index can no
     longer be made again, so it is not kept);
   - the outbox: records made but not yet handed to the carrier.
 
-  So they stay small whatever the match's length: a secret per open exchange, a few hashes, and the outbox.
+  So they stay small whatever the match's length: the secrets still in play, a few hashes, and the outbox.
 
   They are as private as the secrets in them: the product keeps them like a key, and never sends them.
 
 **Restarting.** `Match::resume(invitation, kept, rules, self)` opens the match again from the invitation and the kept
-bytes; the carrier's records then come in as on any device (`exchange`), and the match settles to where it was.
+bytes; the carrier's records then come in as on any device (`exchange`), and the match settles to where it was. A
+product exchanges before it lets the player move: until the records are in, the match does not know where it is.
+(A move made earlier does no harm to the secrets, which are never replaced, but it is made against a position the
+others may have moved on from.)
 
 **Nothing leaves the outbox before the kept bytes that describe it are stored.** A match makes moves of its own
 while it receives (the start at index 0, a move made again, a commitment made again for a later exchange), so the
@@ -137,10 +141,23 @@ product cannot store "before each move" itself. `exchange(match, carrier, store)
 function given the kept bytes, and calls it before every round that sends anything; a product that takes the outbox
 itself (`takeOutbox`) follows the same rule: `keep()`, store, then send. Then, for every move whoever's call made
 it: a device that dies after storing and before sending sends the same records again when it resumes (the carrier
-gives them more than once anyway); a device that dies before storing has made no move anyone saw.
+gives them more than once anyway); a device that dies before storing has made no move anyone saw. **A store can
+fail**: the store answers whether it stored, and when it did not, `exchange` sends nothing more, leaves the outbox as
+it is for the next exchange, and returns the error.
 
-**A secret is dropped only when its exchange has ended on the log.** A commitment made again that does not fit where
-the match now is (on resume, or after the log moved on) keeps its secret: the match may still need it.
+**Secrets are a list, never replaced, and dropped only on the log's evidence.** A reveal finds its secret by the
+commitment on the log, so nothing ties a secret to an index, and a second commitment never overwrites the first. A
+secret goes when the settled log shows for good that it is finished with, in one of two ways:
+
+- **used**: this device's reveal of it is on the log, its exchange has ended, and a move of another seat stands after
+  it;
+- **unusable**: every commit made from it lost its index for good (the log passed it, it is not to be made again, and
+  a move of another seat stands after it). Another device of the same person committing for the seat in that
+  exchange does this; so does a commit made again that no longer fits.
+
+Nothing else drops a secret: a commit made again that does not fit where the match now is (on resume, or after the
+log moved on) keeps its secret while the log may still change. And a reveal that loses its index is made again from
+its own record, so it needs no secret.
 
 **An older copy of the kept bytes** (a product restoring a backup) still opens the match, which rebuilds from the
 records as on any device. What the copy lacks is lost and nothing else: a secret committed after it is gone, and that
@@ -149,10 +166,10 @@ if it loses its index. The match never makes a different move at an index anothe
 
 **The kept bytes** are this device's own, not the format's: they never travel, and no other device reads them. They
 start with a version byte (`1`), use the same binary profile as the records (FORMAT.md), and are refused whole when
-they do not decode, name another match, or exceed their limits: 64 commitments, 64 move hashes, and an outbox of
-64 records. Decoding them is a
-decoder of stored bytes, so it has a fuzz target. A match makes no move while 64 records wait in its outbox: the
-product hands them to the carrier first.
+they do not decode, name another match, or exceed their limits: 64 secrets with 1 to 8 commit moves each, 64 move
+hashes of each kind, and an outbox of 64 records. Decoding them is a decoder of stored bytes, so it has a fuzz target.
+A match never keeps more than that: it makes no move while 64 records wait in its outbox (the product hands them to
+the carrier first), and no commitment while 64 secrets are in play.
 
 **Only the device that committed can reveal.** A person's other device rebuilds the match from the records, but not
 the secrets: it can play, offer and accept draws and give up, and in an exchange it waits for the device that

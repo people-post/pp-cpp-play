@@ -137,13 +137,24 @@ private:
   const Position& positionAt(uint64_t index) const { return positions_.at(index); }
   Receipt add(const PlayerId& from, Bytes bytes, Move move);
   Roe<void> make(Action action, Bytes payload);
-  Roe<void> commitWith(const Digest& secret, Bytes choice);
+  // Commits to `secret` and `choice` (again, for the secret at `again`, after its commit lost its index).
+  Roe<void> commitWith(const Digest& secret, Bytes choice, std::optional<size_t> again);
   void resendLost();
   void startIfReady();
   const Acceptance* acceptanceFor(Seat seat, const Digest& hash) const;
   bool awaitsAcceptance(const Move& start) const;
-  // Whether this device is done with a secret (src/Keep.cpp), and which own move hashes may still be made again.
-  bool doneWith(const Digest& secret, const Bytes& choice) const;
+  // A secret this device committed to, and the commit moves made from it (one that lost its index is made again).
+  struct Secret {
+    Digest secret;
+    Bytes choice;
+    std::set<MoveHash> commits;
+  };
+  // On the settled log's evidence (src/Keep.cpp): a secret revealed for good, a secret none of whose commits can
+  // be on the log any more, either one finished with; a commit move that can no longer be on the log or made again.
+  bool revealed(const Secret& s) const;
+  bool deadCommit(const MoveHash& commit) const;
+  bool anotherSeatAfter(uint64_t index) const;
+  bool finished(const Secret& s) const;
   std::vector<MoveHash> ownStillMatter(const std::set<MoveHash>& hashes) const;
 
   std::shared_ptr<const Rules> rules_;
@@ -162,8 +173,8 @@ private:
   Position position_;               // after the log
   std::optional<MoveHash> outOfStep_;
   uint64_t outOfStepIndex_ = 0;
-  std::optional<Digest> startSecret_;                      // this device's, as the inviter
-  std::map<uint64_t, std::pair<Digest, Bytes>> committed_; // this device's commitments, by exchange: secret, choice
+  std::optional<Digest> startSecret_; // this device's, as the inviter
+  std::vector<Secret> secrets_;       // this device's commitments not finished with, never replaced
   std::vector<Bytes> outbox_;
 
   friend struct MatchProbe; // the tests' look inside (settling from index 0, to compare)

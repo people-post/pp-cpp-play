@@ -533,15 +533,10 @@ void Match::resendLost() {
       // A commitment names the index its exchange began at. A commit that lost the exchange's first index to a move
       // outside the exchange (a draw offer) finds it beginning later: commit again to the same secret and choice
       // against the exchange as the log has it now.
-      // The secret stays until a commitment made from it is on the log: one that does not fit now may later.
-      for (const auto& [exchange, sc] : committed_) {
-        const Digest c = commitmentOf(id_, exchange, self_, sc.first, sc.second);
-        if (std::equal(c.begin(), c.end(), m.move.payload.begin(), m.move.payload.end())) {
-          const uint64_t was = exchange;
-          const auto [secret, choice] = sc;
-          const uint64_t now = position_.exchange ? position_.exchange->begun : log_.size();
-          if (commitWith(secret, choice) && now != was)
-            committed_.erase(was);
+      // The secret is kept, whether or not the commit made again fits: it goes only when used or unusable.
+      for (size_t i = 0; i < secrets_.size(); ++i) {
+        if (secrets_[i].commits.contains(hash)) {
+          (void)commitWith(secrets_[i].secret, secrets_[i].choice, i);
           return;
         }
       }
@@ -560,6 +555,8 @@ Roe<void> Match::accept(RandomSource& random) {
   Acceptance acc;
   acc.match = id_;
   acc.seat = self_;
+  if (outbox_.size() >= limit::kKeptEntries)
+    return Error("the outbox is full: hand it to the carrier first");
   random.fill(acc.secret);
   auto bytes = encode(acc);
   if (!bytes)
@@ -576,19 +573,34 @@ Roe<void> Match::play(std::span<const uint8_t> move) {
 Roe<void> Match::commit(std::span<const uint8_t> choice, RandomSource& random) {
   Digest secret{};
   random.fill(secret);
-  return commitWith(secret, Bytes(choice.begin(), choice.end()));
+  return commitWith(secret, Bytes(choice.begin(), choice.end()), std::nullopt);
 }
 
-Roe<void> Match::commitWith(const Digest& secret, Bytes choice) {
-  const uint64_t exchange = position_.exchange ? position_.exchange->begun : log_.size();
-  if (committed_.size() >= limit::kKeptEntries && !committed_.contains(exchange)) {
+Roe<void> Match::commitWith(const Digest& secret, Bytes choice, std::optional<size_t> again) {
+  // Secrets this device is done with go first, so the limit counts only those that may still be needed.
+  const bool remaking = again.has_value();
+  std::erase_if(secrets_, [this](const Secret& s) { return finished(s); });
+  again.reset();
+  for (size_t i = 0; remaking && i < secrets_.size(); ++i)
+    if (secrets_[i].secret == secret && secrets_[i].choice == choice)
+      again = i;
+  if (remaking && !again)
+    return Error("the secret is finished with");
+  if (again) // a commit that can no longer be on the log need not be kept
+    std::erase_if(secrets_[*again].commits, [this](const MoveHash& h) { return deadCommit(h); });
+  if (again ? secrets_[*again].commits.size() >= limit::kCommitsPerSecret : secrets_.size() >= limit::kKeptEntries)
     return Error("too many commitments kept");
-  }
+  const uint64_t exchange = position_.exchange ? position_.exchange->begun : log_.size();
   const Digest c = commitmentOf(id_, exchange, self_, secret, choice);
   if (auto r = make(Action::Commit, Bytes(c.begin(), c.end())); !r) {
     return r;
   }
-  committed_[exchange] = {secret, std::move(choice)};
+  const MoveHash made = moveHashOf(outbox_.back());
+  if (again) {
+    secrets_[*again].commits.insert(made);
+  } else {
+    secrets_.push_back(Secret{secret, std::move(choice), {made}});
+  }
   return {};
 }
 
@@ -598,12 +610,12 @@ Roe<void> Match::reveal() {
   const auto mine = position_.exchange->commitments.find(self_);
   if (mine == position_.exchange->commitments.end())
     return Error("this seat has not committed in this exchange");
-  // The secret whose commitment, for this exchange, is the one on the log: whatever index it was kept under.
-  for (const auto& [exchange, sc] : committed_) {
-    if (commitmentOf(id_, position_.exchange->begun, self_, sc.first, sc.second) != mine->second)
+  // The secret whose commitment, for this exchange, is the one on the log.
+  for (const Secret& s : secrets_) {
+    if (commitmentOf(id_, position_.exchange->begun, self_, s.secret, s.choice) != mine->second)
       continue;
-    Bytes payload(sc.first.begin(), sc.first.end());
-    payload.insert(payload.end(), sc.second.begin(), sc.second.end());
+    Bytes payload(s.secret.begin(), s.secret.end());
+    payload.insert(payload.end(), s.choice.begin(), s.choice.end());
     return make(Action::Reveal, std::move(payload));
   }
   return Error("this device holds no secret for this seat's commitment");

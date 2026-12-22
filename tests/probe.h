@@ -10,7 +10,8 @@ namespace pp::play {
 
 struct MatchProbe {
   static void settleFromZero(Match& m) { m.settleFrom(0); }
-  static void forgetSecrets(Match& m) { m.committed_.clear(); }
+  static void forgetSecrets(Match& m) { m.secrets_.clear(); }
+  static size_t secrets(const Match& m) { return m.secrets_.size(); }
 
   // Whether what the match holds now is what settling from index 0 gives (it is settled from index 0 after).
   static bool settlesAsFromZero(Match& m) {

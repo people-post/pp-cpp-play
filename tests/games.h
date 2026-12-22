@@ -103,4 +103,32 @@ public:
   }
 };
 
+// Chance rounds: every round is a chance turn of both seats; the match is drawn after the hundredth.
+// state: rounds played
+class ChanceRounds final : public Rules {
+public:
+  std::string_view game() const override { return "chance-rounds"; }
+  uint32_t version() const override { return 1; }
+  size_t maxStateBytes() const override { return 1; }
+  Roe<Bytes> start(size_t players, std::span<const uint8_t> options, const Digest&) const override {
+    if (players != 2 || !options.empty())
+      return Error("two players, no options");
+    return Bytes{0};
+  }
+  Turn turn(std::span<const uint8_t> s) const override {
+    if (s[0] >= 100)
+      return {};
+    return Turn{TurnKind::Chance, {0, 1}};
+  }
+  Roe<Bytes> play(std::span<const uint8_t>, Seat, std::span<const uint8_t>) const override { return Error("none"); }
+  Roe<Bytes> chance(std::span<const uint8_t> s, const Digest&) const override {
+    return Bytes{static_cast<uint8_t>(s[0] + 1)};
+  }
+  std::optional<Outcome> outcome(std::span<const uint8_t> s) const override {
+    if (s[0] < 100)
+      return std::nullopt;
+    return Outcome{Outcome::Kind::Drawn, {}};
+  }
+};
+
 } // namespace pp::play::testing

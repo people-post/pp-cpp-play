@@ -45,6 +45,8 @@ inline constexpr size_t kHeldPerSeat = 4;
 // What a device keeps to go on (docs/KIT.md § What a product keeps): at most this many commitments, move hashes of
 // each kind, and records in the outbox; a match makes no move past it until the outbox is taken.
 inline constexpr size_t kKeptEntries = 64;
+// Commit moves kept for one secret (a commit made again each time it loses its index).
+inline constexpr size_t kCommitsPerSecret = 8;
 } // namespace limit
 
 enum class Action : uint8_t {

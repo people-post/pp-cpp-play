@@ -4,10 +4,10 @@
 namespace pp::play {
 
 void exchange(Match& match, Carrier& carrier) {
-  exchange(match, carrier, [](std::span<const uint8_t>) {});
+  (void)exchange(match, carrier, [](std::span<const uint8_t>) { return true; });
 }
 
-void exchange(Match& match, Carrier& carrier, const Store& store) {
+Roe<void> exchange(Match& match, Carrier& carrier, const Store& store) {
   // A record taken can make the match send another (the start, a move made again): go round until neither side has
   // anything new. A record is new when the match stores it (taken, kept, held, out of step); one it refuses unstored
   // (bad bytes, the wrong person, past the limits, another match) comes back refused every round and is not new; a
@@ -16,8 +16,8 @@ void exchange(Match& match, Carrier& carrier, const Store& store) {
   // the log, is tried again in the round after the log grew.
   for (;;) {
     // Kept before sent (docs/KIT.md): a device that dies after this sends the same again; before it, sent nothing.
-    if (match.hasOutbox())
-      store(match.keep());
+    if (match.hasOutbox() && !store(match.keep()))
+      return Error("what the match keeps could not be stored: nothing was sent");
     std::vector<Bytes> out = match.takeOutbox();
     for (Bytes& record : out) {
       carrier.send(match.id(), std::move(record));
@@ -38,7 +38,7 @@ void exchange(Match& match, Carrier& carrier, const Store& store) {
       }
     }
     if (out.empty() && !fresh)
-      return;
+      return {};
   }
 }
 
