@@ -58,7 +58,9 @@ reports it. A move whose `previous` names a move this device has not received ye
 **Moving twice at one index.** A move of this device's own that was not picked at the log's latest index is made again
 at the next, if it still fits there: a player's two devices, or two seats moving at once in an exchange, resolve this
 way without anyone choosing. A move that lost an earlier index (records that came out of order settled more on top of
-it first) is not made again: it may no longer be what the player meant, and `Match::due` asks for a move again.
+it first) is not made again: it may no longer be what the player meant, and `Match::due` asks for a move again. A
+lost move is tried again once: if it cannot be made then (it no longer fits, or the outbox is full because a product
+that takes the outbox itself let 64 records wait), `Match::due` asks the player instead.
 
 **When a move is final.** Until a move of another seat that fits builds on a move, its author can replace it only with
 a move of its own at the same index whose hash is lower: that is the tie rule, not a take-back the kit offers, and
