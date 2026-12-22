@@ -3,14 +3,17 @@
 //   0x00–0x7f   the first device acts on what is due: accepts, or plays column (byte % 8; 7 is refused)
 //   0x80–0xef   the same for the second device
 //   0xf0–0xf5   a device (even: the first) gives up, offers a draw, or accepts one
-//   0xf6–0xff   the carrier: every record sent so far reaches the other device
+//   0xf6–0xfb   the carrier: every record sent so far reaches the other device
+//   0xfc–0xff   a device (even: the first) dies and is opened again from what its product kept
 //
-// so moves cross, contend for an index and arrive late. At the end everything is delivered, and every record sent is
-// handed to two fresh devices of the second player, in the order sent and in reverse. The log settles the same way
-// whatever the order: the two fresh devices and both players' devices hold the same log length, state and outcome.
+// so moves cross, contend for an index and arrive late, and devices restart. At the end everything is delivered, and
+// every record sent is handed to two fresh devices of the second player, in the order sent and in reverse. The log
+// settles the same way whatever the order: the two fresh devices and both players' devices hold the same log length,
+// state and outcome, and each holds what settling from index 0 gives (it settled from the index a record changed).
 
 #include "play/Match.h"
 #include "play/games/FourInARow.h"
+#include "../probe.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -73,7 +76,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   if (!invited)
     std::abort();
   std::optional<Match> devices[2];
+  Bytes stored[2]; // what each device's product keeps (docs/KIT.md § What a product keeps)
   devices[0].emplace(std::move(*invited));
+  stored[0] = devices[0]->keep();
   const Bytes invitation = devices[0]->takeOutbox().front();
   auto opened = Match::open(invitation, kAlice, rules, kBob);
   if (!opened)
@@ -83,9 +88,24 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   std::vector<Sent> sent;
   size_t delivered = 0;
   auto collect = [&] {
-    for (size_t d = 0; d < 2; ++d)
+    for (size_t d = 0; d < 2; ++d) {
+      if (devices[d]->hasOutbox())
+        stored[d] = devices[d]->keep(); // kept before sent
       for (Bytes& b : devices[d]->takeOutbox())
         sent.push_back({d, std::move(b)});
+    }
+  };
+  // A device dies and its product opens it again from what it kept (or afresh, having kept nothing); the carrier
+  // then gives it back what it had: its own records and the others' it had received.
+  auto restart = [&](size_t d) {
+    auto again = stored[d].empty() ? Match::open(invitation, kAlice, rules, people[d])
+                                   : Match::resume(invitation, stored[d], rules, people[d]);
+    if (!again)
+      std::abort();
+    devices[d].emplace(std::move(*again));
+    for (size_t k = 0; k < sent.size(); ++k)
+      if (sent[k].from == d || k < delivered)
+        (void)devices[d]->receive(people[sent[k].from], sent[k].record);
   };
   auto deliver = [&] {
     for (bool more = true; more;) {
@@ -114,8 +134,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
           (void)m.acceptDraw();
           break;
       }
-    } else {
+    } else if (byte < 0xfc) {
       deliver();
+    } else {
+      restart(byte % 2);
     }
     collect();
   }
@@ -123,6 +145,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
   if (!same(*devices[0], *devices[1]))
     std::abort();
+  // Each settled from the index a record changed; settling from index 0 gives the same.
+  for (auto& d : devices)
+    if (!MatchProbe::settlesAsFromZero(*d))
+      std::abort();
   for (const bool reversed : {false, true}) {
     auto fresh = Match::open(invitation, kAlice, rules, kBob);
     if (!fresh)
@@ -131,7 +157,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       const Sent& s = sent[reversed ? sent.size() - 1 - k : k];
       (void)fresh->receive(people[s.from], s.record);
     }
-    if (!same(*fresh, *devices[1]))
+    if (!same(*fresh, *devices[1]) || !MatchProbe::settlesAsFromZero(*fresh))
       std::abort();
   }
   return 0;

@@ -25,11 +25,11 @@ else it needs, it asks for through two small ports, in its own words, which a pr
 |--------|------|
 | `play/Hash.h` | The labelled hashes and the ids made from them (`MatchId`, `MoveHash`, `StateHash`) |
 | `play/Record.h` | Invitations, acceptances and moves, and their bytes ([docs/FORMAT.md](docs/FORMAT.md)) |
-| `play/Match.h` | One match on one device: the records received, the log it settles on, the state, what to send ([docs/KIT.md](docs/KIT.md)) |
+| `play/Match.h` | One match on one device: the records received, the log it settles on, the state, what to send, and what to keep to go on after a restart (`keep`, `resume`) ([docs/KIT.md](docs/KIT.md)) |
 | `play/Rules.h` | A game as pure functions (`Rules`), turns and outcomes |
 | `play/RandomSource.h` | The random source port |
 | `play/games/FourInARow.h` | Four in a row's rules: the worked example |
-| `play/Carrier.h` | The carrier port, and `exchange`, which hands a match's records between it and a carrier |
+| `play/Carrier.h` | The carrier port, and `exchange`, which hands a match's records between it and a carrier, storing what the match keeps before it sends |
 | `play/InMemory.h` | A carrier that is a list in memory: two people at one screen |
 | `play/Computer.h` | A computer player: whatever its seat has to do, from the moves the rules list |
 

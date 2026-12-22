@@ -4,6 +4,7 @@
 // does not reveal leaves the other only giving up.
 
 #include "play/Match.h"
+#include "games.h"
 #include "table.h"
 
 #include <gtest/gtest.h>
@@ -13,73 +14,12 @@
 namespace pp::play {
 namespace {
 
+using testing::HighCard;
+using testing::HighRoll;
 using testing::kAlice;
 using testing::kBob;
 using testing::matchOf;
 using testing::Table;
-
-// High card: both seats pick 0 to 9 at once; the higher wins the round (a tie, no one); two rounds won win the game.
-// state: round choices (seat 0, seat 1; 10 = none yet), points (seat 0, seat 1)
-class HighCard : public Rules {
-public:
-  std::string_view game() const override { return "high-card"; }
-  uint32_t version() const override { return 1; }
-  size_t maxStateBytes() const override { return 4; }
-  Roe<Bytes> start(size_t players, std::span<const uint8_t>, const Digest&) const override {
-    if (players != 2)
-      return Error("two players");
-    return Bytes{10, 10, 0, 0};
-  }
-  Turn turn(std::span<const uint8_t> s) const override {
-    if (s[2] == 2 || s[3] == 2)
-      return {};
-    return Turn{TurnKind::Sealed, {0, 1}};
-  }
-  Roe<Bytes> play(std::span<const uint8_t> s, Seat seat, std::span<const uint8_t> move) const override {
-    if (seat > 1 || move.size() != 1 || move[0] > 9 || s[seat] != 10)
-      return Error("not allowed");
-    Bytes next(s.begin(), s.end());
-    next[seat] = move[0];
-    if (next[0] != 10 && next[1] != 10) {
-      if (next[0] > next[1])
-        ++next[2];
-      if (next[1] > next[0])
-        ++next[3];
-      next[0] = next[1] = 10;
-    }
-    return next;
-  }
-  std::optional<Outcome> outcome(std::span<const uint8_t> s) const override {
-    if (s[2] == 2)
-      return Outcome{Outcome::Kind::Won, {0}};
-    if (s[3] == 2)
-      return Outcome{Outcome::Kind::Won, {1}};
-    return std::nullopt;
-  }
-};
-
-// High roll: a chance turn; the value's first byte, even or odd, says who wins.
-class HighRoll : public Rules {
-public:
-  std::string_view game() const override { return "high-roll"; }
-  uint32_t version() const override { return 1; }
-  size_t maxStateBytes() const override { return 1; }
-  Roe<Bytes> start(size_t, std::span<const uint8_t>, const Digest&) const override { return Bytes{0}; }
-  Turn turn(std::span<const uint8_t> s) const override {
-    if (s[0] != 0)
-      return {};
-    return Turn{TurnKind::Chance, {0, 1}};
-  }
-  Roe<Bytes> play(std::span<const uint8_t>, Seat, std::span<const uint8_t>) const override { return Error("none"); }
-  Roe<Bytes> chance(std::span<const uint8_t>, const Digest& value) const override {
-    return Bytes{static_cast<uint8_t>(1 + value[0] % 2)};
-  }
-  std::optional<Outcome> outcome(std::span<const uint8_t> s) const override {
-    if (s[0] == 0)
-      return std::nullopt;
-    return Outcome{Outcome::Kind::Won, {static_cast<Seat>(s[0] - 1)}};
-  }
-};
 
 TEST(Exchange, BothSeatsCommitThenRevealAndTheChoicesArePlayedTogether) {
   Table t = testing::aStartedMatch(std::make_shared<HighCard>());

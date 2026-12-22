@@ -151,7 +151,8 @@ if it loses its index. The match never makes a different move at an index anothe
 start with a version byte (`1`), use the same binary profile as the records (FORMAT.md), and are refused whole when
 they do not decode, name another match, or exceed their limits: 64 commitments, 64 move hashes, and an outbox of
 64 records. Decoding them is a
-decoder of stored bytes, so it has a fuzz target.
+decoder of stored bytes, so it has a fuzz target. A match makes no move while 64 records wait in its outbox: the
+product hands them to the carrier first.
 
 **Only the device that committed can reveal.** A person's other device rebuilds the match from the records, but not
 the secrets: it can play, offer and accept draws and give up, and in an exchange it waits for the device that

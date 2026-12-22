@@ -4,6 +4,7 @@
 #include "play/Computer.h"
 #include "play/InMemory.h"
 #include "play/games/FourInARow.h"
+#include "games.h"
 #include "table.h"
 
 #include <gtest/gtest.h>
@@ -115,38 +116,9 @@ TEST(InMemory, ADeviceThatComesLaterRebuildsTheMatchFromTheTable) {
   EXPECT_EQ(phone->due(), Due::Nothing);
 }
 
-// Count to a hundred: the seats take turns adding 1; whoever reaches 100 wins. Long enough for a log far past the
-// limit of how far ahead a match holds moves. state: total, seat to move
-class CountToAHundred final : public Rules {
-public:
-  std::string_view game() const override { return "count-to-a-hundred"; }
-  uint32_t version() const override { return 1; }
-  size_t maxStateBytes() const override { return 2; }
-  Roe<Bytes> start(size_t players, std::span<const uint8_t> options, const Digest& chance) const override {
-    if (players != 2 || !options.empty())
-      return Error("two players, no options");
-    return Bytes{0, static_cast<uint8_t>(chance[0] % 2)};
-  }
-  Turn turn(std::span<const uint8_t> s) const override {
-    if (s[0] >= 100)
-      return {};
-    return Turn{TurnKind::Open, {s[1]}};
-  }
-  Roe<Bytes> play(std::span<const uint8_t> s, Seat seat, std::span<const uint8_t> move) const override {
-    if (s[0] >= 100 || seat != s[1] || move.size() != 1 || move[0] != 1)
-      return Error("not allowed");
-    return Bytes{static_cast<uint8_t>(s[0] + 1), static_cast<uint8_t>(1 - seat)};
-  }
-  std::optional<Outcome> outcome(std::span<const uint8_t> s) const override {
-    if (s[0] < 100)
-      return std::nullopt;
-    return Outcome{Outcome::Kind::Won, {static_cast<Seat>(1 - s[1])}};
-  }
-};
-
 TEST(InMemory, AnExchangeEndsWhenTheTableKeepsRecordsTheMatchRefuses) {
   // A whole match, played elsewhere.
-  testing::Table played = testing::aStartedMatch(std::make_shared<CountToAHundred>());
+  testing::Table played = testing::aStartedMatch(std::make_shared<testing::CountToAHundred>());
   for (int i = 0; i < 200 && !testing::matchOf(played, 0).outcome(); ++i) {
     for (auto& d : played.devices) {
       const uint8_t one = 1;

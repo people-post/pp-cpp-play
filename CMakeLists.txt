@@ -55,6 +55,7 @@ add_library(pp_play STATIC
   src/Carrier.cpp
   src/Computer.cpp
   src/Hash.cpp
+  src/Keep.cpp
   src/Match.cpp
   src/games/FourInARow.cpp
   src/Record.cpp)
@@ -101,7 +102,8 @@ if(PP_PLAY_BUILD_TESTS)
     tests/four_in_a_row_test.cpp
     tests/hash_test.cpp
     tests/match_test.cpp
-    tests/record_test.cpp)
+    tests/record_test.cpp
+    tests/resume_test.cpp)
   target_link_libraries(pp_play_test PRIVATE GTest::gtest GTest::gtest_main pp_play pp_crypto)
   pp_play_apply_warnings(pp_play_test)
   include(GoogleTest)

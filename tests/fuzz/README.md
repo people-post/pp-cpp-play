@@ -16,11 +16,12 @@ ctest --test-dir build-fuzz -L fuzz --output-on-failure
 | Who sends it | Decoder | Target |
 |---|---|---|
 | Any player, through the carrier | A record: `decode` (`play/Record.h`); what decodes encodes back to the same bytes | `record` |
+| This device's own store | What a device keeps to go on: `Match::resume` refuses it whole, or gives a match whose kept bytes resume to the same | `kept` |
 
 | Rules or log | What a target checks | Target |
 |---|---|---|
 | Four in a row (`play/games/FourInARow.h`) | Any moves, played twice from the same start, give the same state; the state keeps its size, one piece per move taken, and a turn exactly while the game goes on | `four_in_a_row` |
-| A match (`play/Match.h`) | Two devices act, cross and deliver late as the input says; everything sent, handed to fresh devices in the order sent and in reverse, settles on the same log length, state and outcome as both players' devices | `match` |
+| A match (`play/Match.h`) | Two devices act, cross, deliver late and restart from what they kept as the input says; everything sent, handed to fresh devices in the order sent and in reverse, settles on the same log length, state and outcome as both players' devices, and each holds what settling from index 0 gives | `match` |
 
 ## Seeds
 

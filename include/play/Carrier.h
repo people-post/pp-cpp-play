@@ -9,6 +9,8 @@
 #include "play/Match.h"
 #include "play/Record.h"
 
+#include <functional>
+#include <span>
 #include <vector>
 
 namespace pp::play {
@@ -27,7 +29,15 @@ public:
   virtual std::vector<Carried> kept(const MatchId& match) const = 0;
 };
 
-/** Hands `match`'s outbox to `carrier`, and every record it keeps to `match`, until neither has anything new. */
+/** The product's store for what a device keeps (docs/KIT.md § What a product keeps): given `Match::keep`'s bytes, it
+ *  keeps them on this device before anything is sent. */
+using Store = std::function<void(std::span<const uint8_t> kept)>;
+
+/** Hands `match`'s outbox to `carrier`, and every record it keeps to `match`, until neither has anything new. Before
+ *  every round that sends, `store` is given the kept bytes: nothing leaves the outbox before they are stored. */
+void exchange(Match& match, Carrier& carrier, const Store& store);
+
+/** The same for a match nobody resumes (a list in memory, a test): nothing is stored. */
 void exchange(Match& match, Carrier& carrier);
 
 } // namespace pp::play

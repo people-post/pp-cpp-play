@@ -7,6 +7,7 @@
 
 #include "play/Match.h"
 #include "play/games/FourInARow.h"
+#include "probe.h"
 #include "table.h"
 
 #include <gtest/gtest.h>
@@ -107,8 +108,13 @@ TEST(Match, ANewDeviceRebuildsTheMatchFromTheRecordsInAnyOrderAndRepeated) {
     shuffled.insert(shuffled.end(), records.begin() + 1, records.end()); // and everything again
     auto m = Match::open(records.front().second, kAlice, t.rules, kBob);
     ASSERT_TRUE(m);
-    for (const auto& [from, bytes] : shuffled)
-      m->receive(from, bytes);
+    for (size_t k = 0; k < shuffled.size(); ++k) {
+      m->receive(shuffled[k].first, shuffled[k].second);
+      // What it settled from the index each record changed is what settling from index 0 gives.
+      if (k % 3 == 0) {
+        EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m)) << "seed " << seed << ", record " << k;
+      }
+    }
     EXPECT_EQ(m->length(), matchOf(t, 0).length()) << "seed " << seed;
     EXPECT_EQ(m->state(), matchOf(t, 0).state());
     EXPECT_EQ(m->outcome(), matchOf(t, 0).outcome());
