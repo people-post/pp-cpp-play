@@ -1,0 +1,42 @@
+# pp-cpp-play
+
+A small kit for turn-based play between people who know each other: a match's moves in order, rules as a pure
+function, fair randomness by commit and reveal, and an end. One game, four in a row, ships with it as the worked
+example and the kit's own test. The design is pp-specs [`programs/play`](https://github.com/people-post/pp-specs/tree/main/programs/play)
+(PL001–PL009).
+
+The kit draws nothing, matches no strangers, keeps no rankings and holds no stakes. It runs no network and no clock
+of its own.
+
+## What it builds on, and what it asks for
+
+It builds on the ground only: pp-cpp-common (errors, the binary wire profile) and pp-cpp-crypto (SHA-256). Everything
+else it needs, it asks for through two small ports, in its own words, which a product binds:
+
+- **a carrier** brings a match's records to its players, says which person sent each, keeps them, and gives a match's
+  kept records back when asked. It promises no order: the kit orders the moves itself. A conversation is the first
+  carrier; a list in memory serves two people at one screen, or a person against the machine.
+- **a random source** gives the bytes of every secret the kit commits to. The kit never asks the system for
+  randomness itself, so it stays deterministic and its tests give it fixed bytes.
+
+## Contents
+
+| Header | What |
+|--------|------|
+| `play/Hash.h` | The labelled hashes and the ids made from them (`MatchId`, `MoveHash`, `StateHash`) |
+| `play/Record.h` | Invitations, acceptances and moves, and their bytes ([docs/FORMAT.md](docs/FORMAT.md)) |
+
+## The bytes
+
+[docs/FORMAT.md](docs/FORMAT.md): what a carrier carries and what the kit hashes. It is proposed here and becomes a
+pp-specs contract, with frozen vectors, once a carrier other than a list in memory carries it.
+
+## Versions, build and consuming
+
+Tags are `vX.Y.Z` on `main` ([docs/RELEASE.md](docs/RELEASE.md)). Building, testing and adding it to another project:
+[docs/BUILD.md](docs/BUILD.md). Pin a release tag and link `pp::play`.
+
+## Releasing and contributing
+
+Every change is a pull request to `main` with the `required` check green and one approving review. The agent guide
+for this repository is [AGENTS.md](AGENTS.md).

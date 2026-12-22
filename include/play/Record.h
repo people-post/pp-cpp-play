@@ -1,0 +1,103 @@
+#pragma once
+
+// What a carrier carries for a match: an invitation, an acceptance or a move, and their bytes (docs/FORMAT.md).
+// Encoding refuses a value outside the format's limits; decoding refuses anything but one whole, well-formed record.
+
+#include "common/Error.h"
+#include "play/Hash.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace pp::play {
+
+using Bytes = std::vector<uint8_t>;
+using Seat = uint8_t;
+
+/** A person, as the carrier names them (an account): a seat is a person, not a device. */
+struct PlayerId {
+  std::string value;
+  auto operator<=>(const PlayerId&) const = default;
+};
+
+inline constexpr uint8_t kFormatVersion = 1;
+
+/** The format's limits (docs/FORMAT.md § Limits). */
+namespace limit {
+inline constexpr size_t kRecordBytes = 4096;
+inline constexpr size_t kGameBytes = 64;
+inline constexpr size_t kOptionsBytes = 256;
+inline constexpr size_t kMinPlayers = 2;
+inline constexpr size_t kMaxPlayers = 8;
+inline constexpr size_t kPlayerIdBytes = 128;
+inline constexpr size_t kPayloadBytes = 1024;
+inline constexpr size_t kSecretBytes = 32;
+inline constexpr size_t kSealedBytes = kPayloadBytes - kSecretBytes;
+} // namespace limit
+
+enum class Action : uint8_t {
+  Play = 1,
+  Commit = 2,
+  Reveal = 3,
+  GiveUp = 4,
+  OfferDraw = 5,
+  AcceptDraw = 6,
+};
+
+struct Invitation {
+  std::string game;
+  uint32_t rules = 0;
+  Bytes options;
+  std::vector<PlayerId> players;  // in seat order
+  Seat inviter = 0;
+  Digest start{};  // SHA-256("pp-play-start-v1" ‖ the inviter's start secret)
+  bool operator==(const Invitation&) const = default;
+};
+
+struct Acceptance {
+  MatchId match;
+  Seat seat = 0;
+  Digest secret{};  // the accepter's start secret, in the clear
+  bool operator==(const Acceptance&) const = default;
+};
+
+struct Move {
+  MatchId match;
+  uint64_t index = 0;
+  MoveHash previous;  // the move at index - 1; at index 0, the match's id
+  Seat seat = 0;
+  StateHash state;  // the state the move is made in
+  Action action = Action::Play;
+  Bytes payload;
+  bool operator==(const Move&) const = default;
+};
+
+using Record = std::variant<Invitation, Acceptance, Move>;
+
+/** Why bytes are not a record, or a record has no bytes. */
+enum class RecordFault : int32_t {
+  TooLarge = 1,      // over the record limit
+  Malformed = 2,     // cut short, trailing bytes, a value the encoding does not allow
+  UnknownVersion = 3,
+  UnknownKind = 4,
+  OutOfLimits = 5,   // a field outside the format's limits
+};
+
+/** The record's bytes, or an error (code: a RecordFault) when a field is outside the format's limits. */
+Roe<Bytes> encode(const Record& record);
+
+/** The one record `bytes` hold, or an error (code: a RecordFault). */
+Roe<Record> decode(std::span<const uint8_t> bytes);
+
+/** The match's id from its invitation's bytes as they travelled. */
+MatchId matchIdOf(std::span<const uint8_t> invitation);
+/** A move's hash from its bytes as they travelled. */
+MoveHash moveHashOf(std::span<const uint8_t> move);
+/** The inviter's start commitment for a secret. */
+Digest startCommitment(const Digest& secret);
+
+} // namespace pp::play
