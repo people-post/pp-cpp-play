@@ -5,7 +5,11 @@ namespace pp::play {
 
 void exchange(Match& match, Carrier& carrier) {
   // A record taken can make the match send another (the start, a move made again): go round until neither side has
-  // anything new. Each round either sends or takes something not seen before, so it ends.
+  // anything new. A record is new when the match stores it (taken, kept, held, out of step); one it refuses unstored
+  // (bad bytes, the wrong person, past the limits, another match) comes back refused every round and is not new; a
+  // stored record given again is a duplicate. A round goes on only after one that sent or stored something, and a
+  // match stores each record once and sends each of its moves once, so it ends. A move refused for now, too far past
+  // the log, is tried again in the round after the log grew.
   for (;;) {
     std::vector<Bytes> out = match.takeOutbox();
     for (Bytes& record : out) {
@@ -13,8 +17,18 @@ void exchange(Match& match, Carrier& carrier) {
     }
     bool fresh = false;
     for (const Carried& c : carrier.kept(match.id())) {
-      if (match.receive(c.from, c.record) != Receipt::Duplicate)
-        fresh = true;
+      switch (match.receive(c.from, c.record)) {
+        case Receipt::Taken:
+        case Receipt::Kept:
+        case Receipt::Held:
+        case Receipt::OutOfStep:
+          fresh = true;
+          break;
+        case Receipt::Duplicate:
+        case Receipt::Refused:
+        case Receipt::OtherMatch:
+          break;
+      }
     }
     if (out.empty() && !fresh)
       return;
