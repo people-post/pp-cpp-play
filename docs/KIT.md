@@ -257,5 +257,12 @@ commitment while 64 choices are in play.
   chance commitments of one seat after the same move, its conditions (the seed checked before committing; what a late
   proof does to a match that went on or ended), and which devices answer a chance turn by themselves. For the first
   game with chance in play.
+- **Past the moves held per seat at one index** (FORMAT.md § Limits): which 4 a device holds depends on the order
+  they came in, so honest devices can disagree from that index on. A person acting on several devices out of touch
+  with each other can get there across forks and restarts (the match fuzz target reached 5). The direction to look at,
+  not decided: a rule that picks which 4 are held from the moves themselves rather than their arrival, so devices that
+  saw the same moves hold the same 4. Only one seat's own moves compete for its places, but such a rule must not let a
+  seat push out a move of its own that the other seat already built on, by making more moves that the rule prefers: a
+  fork gives no such undo. A change to what is held is a format change, to settle before the format freezes.
 - **The seed in memory** is plain bytes (`Seed`); it moves to pp-cpp-common's type for secret bytes, wiped when freed,
   once that exists.

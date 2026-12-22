@@ -159,6 +159,8 @@ What a device holds of a match besides its log is bounded too, so that no one ca
 | one seat at one index | 4 moves held (a person's devices, and a move made again after losing its index); a further different one is refused |
 | acceptances of one seat | 4 held; a further different one is refused |
 
-No honest seat comes near these. A seat that makes more than 4 moves at one index is misbehaving: which 4 a device
-holds then depends on the order they came in, so devices may settle differently from that index on, and the match that
-seat plays in may stall there; the devices themselves hold no more than the limits.
+A person's devices make one acceptance, so an honest seat never comes near the acceptance limit. Moves at one index
+are different: a person acting on several devices out of touch with each other, across forks and restarts, can pass 4
+at one index without cheating, though it is rare. Past it, which 4 a device holds depends on the order they came in,
+so devices may settle differently from that index on, and the match may stall there (KIT.md § Open); the devices
+themselves hold no more than the limits.
