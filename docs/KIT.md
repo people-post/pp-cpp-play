@@ -98,17 +98,33 @@ forking seat cannot switch between its two. If the other seat built on both, its
 the same window applies to them, one index later and the other way round. With derived secrets the window opens only
 when a person really moved on two devices at once.
 
-**Known limit: the window in a chance exchange** (open in pp-specs). A seat that makes two different commitments at one
-index of a chance exchange, and gets each answered and revealed on by a different device of the other person (each
-device held one of the two first), can then reveal only on the branch whose outcome it likes: the branch it reveals on
-outweighs the other. It chooses among as many outcomes as it got answered, at most the held limit (4). It needs the
-other person on two devices at once and the two commitments reaching them in a different order; with one device it
-cannot happen (a commit on the other branch is never made, and a move cannot be moved under another `previous`). An
-honest person never makes two different chance commitments at one place (every device derives the same record), so a
-kit following this one never opens it; a seat that does is not following it. No game in this kit has chance after the
-start, and the start is not exposed (a person's devices make one acceptance). Two such commitments of one seat are
-proof against that seat, so a rule could end the match naming it; that is decided with the first game that has chance
-in play, before the format freezes.
+**Known limit: the window in a chance exchange** (open in pp-specs). PL011's window, the other way round, lets a seat
+that made two moves decide between them once the other seat built on both. For open moves that takes a person moving
+on two devices at once; in a chance exchange a product's devices commit and reveal by themselves, so a seat that does
+not follow the kit can have both of its moves answered without the other person doing anything. Three cases, each
+in `tests/known_limit_test.cpp`:
+
+- **A second commitment, the seat committing first.** A secret is revealed as soon as all have committed, in no fixed
+  order, and a seat's secret is the same on every branch that forks inside the exchange. The seat commits, one device
+  of the other person answers and reveals; the seat now knows that secret, makes a second commitment at the same index
+  whose outcome with it is the one it wants, and gets a second device to answer it. Its own reveal there is a second
+  change of seat, so that branch stands: it sets the outcome.
+- **A second commitment, the seat committing second.** The other person's commitment comes before the fork and binds
+  its secret, so no input to a secret could make it differ between the seat's two commitments. The seat learns it
+  from one device's reveal and sets the outcome the same way.
+- **Two open moves before a chance turn.** Each of the other person's devices answers the exchange on the branch it
+  holds; the secrets differ by branch, so the seat cannot set an outcome, but it sees one on each and reveals on the
+  one it likes: a choice among as many outcomes as devices answered.
+
+All three need the other person on two devices at once, each holding a different one of the seat's two moves first.
+With one device on the other side none can happen: once it answered one move that branch has a change of seat, a
+second move has none, and the device writes down what it made before the carrier gets it, so a restart does not make
+it a second device. No game in this kit has chance after the start, and the start is not exposed (a person's devices
+make one acceptance). Two different chance commitments by one seat after the same move are proof against that seat,
+since every device of a person derives the same one there: a rule ending the match naming it would close the first two
+cases. The third is no proof of anything (a person on two devices can make two open moves honestly); it is narrowed by
+which devices answer a chance turn by themselves. To be decided as one design, with the first game that has chance in
+play, before the format freezes.
 
 A late second build on the lower-hash of two moves no longer replaces the log from that index, as it could under the
 first rule (pp-specs PL005, found building this kit): `tests/resume_test.cpp`,
@@ -236,7 +252,10 @@ commitment while 64 choices are in play.
 
 ## Open
 
-- **The window in a chance exchange** (§ The log, known limit): whether two different chance commitments of one seat at
-  one place end the match naming it. Open in pp-specs, for the first game with chance in play.
+- **The window in a chance exchange** (§ The log, known limit): a second commitment sets a chance outcome whichever seat
+  commits first, and two open moves before a chance turn choose among outcomes. Open in pp-specs: a rule on two
+  chance commitments of one seat after the same move, its conditions (the seed checked before committing; what a late
+  proof does to a match that went on or ended), and which devices answer a chance turn by themselves. For the first
+  game with chance in play.
 - **The seed in memory** is plain bytes (`Seed`); it moves to pp-cpp-common's type for secret bytes, wiped when freed,
   once that exists.

@@ -105,6 +105,7 @@ if(PP_PLAY_BUILD_TESTS)
     tests/match_test.cpp
     tests/record_test.cpp
     tests/resume_test.cpp
+    tests/known_limit_test.cpp
     tests/seed_test.cpp)
   target_link_libraries(pp_play_test PRIVATE GTest::gtest GTest::gtest_main pp_play pp_crypto)
   pp_play_apply_warnings(pp_play_test)
