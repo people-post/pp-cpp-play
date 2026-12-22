@@ -258,11 +258,21 @@ commitment while 64 choices are in play.
   proof does to a match that went on or ended), and which devices answer a chance turn by themselves. For the first
   game with chance in play.
 - **Past the moves held per seat at one index** (FORMAT.md § Limits): which 4 a device holds depends on the order
-  they came in, so honest devices can disagree from that index on. A person acting on several devices out of touch
-  with each other can get there across forks and restarts (the match fuzz target reached 5). The direction to look at,
-  not decided: a rule that picks which 4 are held from the moves themselves rather than their arrival, so devices that
-  saw the same moves hold the same 4. Only one seat's own moves compete for its places, but such a rule must not let a
-  seat push out a move of its own that the other seat already built on, by making more moves that the rule prefers: a
-  fork gives no such undo. A change to what is held is a format change, to settle before the format freezes.
+  they came in, so honest devices can disagree from that index on (`tests/match_test.cpp`,
+  `AMoveRefusedPastTheLimitStaysRefusedThoughItWasBuiltOn`). A person acting on several devices out of touch with
+  each other can get there across forks and restarts (the match fuzz target reached 5). Two rules that pick the held
+  moves from the moves themselves were tried against the kit:
+  - **The 4 lowest hashes.** Devices agreed past the limit in the match fuzz target, but a seat can undo its own move
+    after the other seat built on it: it makes four more at that index with lower hashes, the move built on is pushed
+    out, and the other seat's move falls off the log. Rejected. The kit as it is keeps that move
+    (`MovesPastTheLimitDoNotPushOutAMoveTheOtherSeatBuiltOn`).
+  - **Moves another seat built on first, then the lowest hashes.** The undo above fails: the move built on ranks
+    first. Devices agreed past the limit in the match fuzz target, given every record again until a pass brings
+    nothing new. That rests on the carrier giving back every record it keeps, as `exchange()` asks it each round: a
+    move refused before its answer came is held only when given again after it. That rounds of giving again always
+    end, against a seat making many moves, is shown by the fuzz target only, not yet argued.
+
+  The second is the candidate. A change to what is held is a format change, to settle before the format freezes,
+  with the carrier's giving again stated as a requirement.
 - **The seed in memory** is plain bytes (`Seed`); it moves to pp-cpp-common's type for secret bytes, wiped when freed,
   once that exists.

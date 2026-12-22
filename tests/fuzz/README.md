@@ -21,7 +21,7 @@ ctest --test-dir build-fuzz -L fuzz --output-on-failure
 | Rules or log | What a target checks | Target |
 |---|---|---|
 | Four in a row (`play/games/FourInARow.h`) | Any moves, played twice from the same start, give the same state; the state keeps its size, one piece per move taken, and a turn exactly while the game goes on | `four_in_a_row` |
-| A match (`play/Match.h`) | Three devices, two of Alice's and one of Bob's, play four in a row or chance rounds (commit and reveal); they act, cross, move twice at one index, build on one of two moves, deliver late and to one device at a time, and restart from what they kept as the input says, and what they keep always resumes; everything sent, handed to fresh devices in the order sent and in reverse, settles on the same log length, state and outcome as every player's device, and each holds what settling from index 0 gives | `match` |
+| A match (`play/Match.h`) | Three devices, two of Alice's and one of Bob's, play four in a row or chance rounds (commit and reveal); they act, cross, move twice at one index, build on one of two moves, deliver late and to one device at a time, and restart from what they kept as the input says, and what they keep always resumes; at the end every device is given every record again until a pass brings nothing new, as `exchange()` does; everything sent, handed to fresh devices in the order sent and in reverse, settles on the same log length, state and outcome as every player's device (unless one seat made more moves at one index than a match holds, docs/FORMAT.md § Limits), and each holds what settling from index 0 gives | `match` |
 
 ## Seeds
 
