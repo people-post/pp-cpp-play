@@ -31,9 +31,8 @@ derived from it ([FORMAT.md](FORMAT.md) § Secrets), so a person's devices at th
 
 - **The invitation** names the game, its rules version and options, the players in seat order, the inviter's start
   commitment, and a nonce the inviting device drew. A device without those rules cannot hold the match (PL006).
-- **Two players.** A match is of two seats: `invite` and `open` refuse more until the fork rule below is decided for
-  more (pp-specs PL011), for two seats together could add changes of seat without a third. The format carries up to
-  eight, so nothing in the bytes changes when it is.
+- **Players.** Two to eight seats (pp-specs PL014): with steps, some seats together cannot rewind another's moves
+  (§ The log).
 - **The invitation** counts only when the carrier says it comes from the inviter's person.
 - **An acceptance** is held when the carrier says it comes from its seat's person. Its secret is derived from the
   person's seed, so every device of the person makes the same acceptance.
@@ -49,16 +48,21 @@ derived from it ([FORMAT.md](FORMAT.md) § Secrets), so a person's devices at th
 ## The log
 
 A match keeps every move it has received or made, and settles the log from them each time something arrives, the
-same way on every device, whatever order they came in:
+same way on every device, whatever order they came in. An index of the log holds a **step**: one move of each seat
+the turn names, all made in the same state after the step before (pp-specs PL014; [FORMAT.md](FORMAT.md) § Move). A
+move outside the turn (giving up, offering or accepting a draw) is a step of one, and so is every turn that names one
+seat: a match of two taking turns has one move per index, as before steps.
 
 1. Start at index 0 with the state before it.
-2. Among the moves at this index that **fit**, pick one: if one fits, it; if more, the one with the greatest
-   **weight**, and of equal weights the one with the lowest hash.
-3. Apply it, and go on at the next index. Stop at the first index with no fitting move, or at the end of the match.
+2. Among the **complete** steps at this index, those the held moves that **fit** make, pick one: if one, it; if more,
+   the one with the greatest **weight**, and of equal weights the one with the lowest hash.
+3. Apply its moves in seat order, and go on at the next index. Stop at the first index with no complete step, at the
+   end of the match, or at a standing ending (§ Ending a match).
 
-A move **fits** at an index when:
+A step is complete when it holds a fitting move of every seat its turn names; a seat with two fitting moves there
+makes two complete steps, one with each. A move **fits** at an index when:
 
-- it names this match and this index, and its `previous` is the hash of the move picked at the index before (the
+- it names this match and this index, and its `previous` is the hash of the step picked at the index before (the
   match's id at index 0);
 - its seat is the person the carrier said sent it;
 - its `state` is the hash of the state this device holds there; a move that differs only in that is **out of step**
@@ -67,20 +71,24 @@ A move **fits** at an index when:
   giving up, offering or accepting a draw (below).
 
 A move that does not fit where it claims to be is not part of the log and nothing built on it fits; the match
-reports it. A move whose `previous` names a move this device has not received yet is held until it arrives.
+reports it. A move whose `previous` names a step this device does not hold complete yet is held until it is.
 
-A move's **weight** is the most **changes of seat** along any branch of held, fitting moves that starts with it: each
-move after the one before it whose seat is not that one's adds one (pp-specs PL011). A seat cannot add a change of seat
-alone: its own moves, a draw offer included, add none. So a branch both players played on outweighs one late move, and
-the rule depends only on the moves held, not on the order they came in. The rule PL005 first accepted (a move built on
-by another seat stands) is its case of one step.
+A step's **weight** is the most **changes of seat** along any branch of held, complete steps that starts with it, the
+moves of each step read in seat order: each move after the one before it whose seat is not that one's adds one
+(pp-specs PL011). A seat cannot add a change of seat alone: its own moves, a draw offer included, add none. So a
+branch the players played on outweighs one late move, and the rule depends only on the moves held, not on the order
+they came in. The rule PL005 first accepted (a move built on by another seat stands) is its case of one step.
+
+**What some seats can add without the others.** No step goes on without a seat its turn names, so a branch that
+leaves out a seat's move grows only through steps whose turns do not name that seat: some seats together cannot
+rewind another's moves past the next step that names it.
 
 **Moving twice at one index.** A move of this device's own that was not picked at the log's latest index is made again
-at the next, if it still fits there: a player's two devices, or two seats moving at once in an exchange, resolve this
-way without anyone choosing. A move that lost an earlier index (records that came out of order settled more on top of
-it first) is not made again: it may no longer be what the player meant, and `Match::due` asks for a move again. A
-lost move is tried again once: if it cannot be made then (it no longer fits, or the outbox is full because a product
-that takes the outbox itself let 64 records wait), `Match::due` asks the player instead.
+at the next, if it still fits there: a player's two devices resolve this way without anyone choosing. A move that lost
+an earlier index (records that came out of order settled more on top of it first) is not made again: it may no longer
+be what the player meant, and `Match::due` asks for a move again. A lost move is tried again once: if it cannot be
+made then (it no longer fits, or the outbox is full because a product that takes the outbox itself let 64 records
+wait), `Match::due` asks the player instead.
 
 **When a move is final.** Until a move of another seat that fits builds on a move, its author can replace it only with
 a move of its own at the same index whose hash is lower: that is the tie rule, not a take-back the kit offers, and
@@ -148,39 +156,73 @@ The rules say who may move now, and how:
 
 | Turn | Who | What |
 |------|-----|------|
-| open | the seats the rules name | one of them plays a move the rules accept |
-| sealed | every seat named | each commits to its choice, then, once all have committed, each reveals it; the choices are applied in seat order |
-| chance | every seat named | each commits to a secret, then reveals it; the value is the hash of the secrets in seat order, given to the rules |
+| open | every seat named | one step: each plays a move the rules accept, applied in seat order |
+| sealed | every seat named | two steps: each commits to its choice, then each reveals it; the choices are applied in seat order |
+| chance | every seat named | two steps: each commits to a secret, then reveals it; the value is the hash of the secrets in seat order, given to the rules |
 
-A commitment binds a seat's secret and choice to the match and to the index where the exchange began (its bytes are
-in [FORMAT.md](FORMAT.md) § Values made from secrets); a reveal carries the secret and the choice, and fits only if it
-matches the commitment. The secret is derived from the seed, the match, that index, the move before it, the seat and
-the choice (FORMAT.md § Secrets): a person's devices make the same commitment for chance at the same place; the
-secret differs across a fork before the exchange, so one revealed on a branch that lost is not the seat's secret on
-the branch that stands; two different choices never share one. A
-commit that loses the exchange's first index to a move outside the exchange (a draw offer) finds the exchange
-beginning later: it is made again from the same choice, with the secret for the index where it now begins. A reveal
-comes only after every seat in the exchange has committed. A seat that does not reveal has not moved: the match waits.
+The seats of a step move at once, in any order, and none of them makes its move again because another moved first:
+the kit as it was before steps chained such moves one per index, so seats that crossed forked (three seats answering
+one sealed round took 24 records; as two steps they take 6).
+
+A commitment binds a seat's secret and choice to the match and to the index of the exchange's step of commitments (its
+bytes are in [FORMAT.md](FORMAT.md) § Values made from secrets); a reveal carries the secret and the choice, and fits
+only if it matches the commitment. The secret is derived from the seed, the match, that index, the step before it, the
+seat and the choice (FORMAT.md § Secrets): a person's devices make the same commitment for chance at the same place;
+the secret differs across a fork before the exchange, so one revealed on a branch that lost is not the seat's secret
+on the branch that stands; two different choices never share one. A commit that loses the exchange's step of
+commitments to a move outside the exchange (a draw offer) finds the exchange beginning later: it is made again from
+the same choice, with the secret for the index where it now begins. A reveal comes only in the step after the
+commitments, so only once every seat in the exchange has committed. A seat that does not reveal has not moved: the
+match waits, or the others end it (§ Ending a match).
 
 ## Draws and giving up
 
-These are moves too: each takes the next index, and contends for it with any other move there by the rule above.
+These are moves too, each a step of one: each takes the next index, and contends for it with any step there by the
+rule above. One made while a step is open stands over it (that step is not complete), and the step's moves are made
+again after it.
 
 - **Giving up** may be made by any seat at any index after the start, whoever is to move: it is the only way on when
   another seat will not reveal (PL007), or when this seat's own secret is out of its reach (§ A seed that no longer
   opens). What a seat's giving up does to the match is the rules' to say; when they say nothing, the match ends
-  (pp-specs PL012). The rules have no way to say it yet, so it ends: the outcome is "gave up", names the seat that gave
-  up, and no one wins. A rules function for playing on without that seat is added when a game for more than two needs
-  one; a match ends under the rules version it began with, so adding it later breaks nothing.
+  (pp-specs PL012): the outcome is "gave up", names the seat that gave up, and no one wins. A rules function for
+  playing on without that seat is added when a game needs one; a match ends under the rules version it began with, so
+  adding it later breaks nothing. Until then every seat stays in the match to its end.
 - **Offering a draw** may be made by any seat at any index after the start, whoever is to move, when no offer stands.
   It stands until a move that plays, commits or reveals, by anyone: playing on declines it.
 - **Accepting a draw** may be made by any seat but the one that offered, while the offer stands. The match ends drawn
   once every other seat has accepted.
 
+## Ending a match
+
+A step a seat does not complete may end the match (pp-specs PL014). An end move (action `end`) names the seats it
+waits for. It is not a move that competes at its index: the log is settled as though no end moves were held, and end
+moves are not weighed and add no changes of seat; an ending then stops the log.
+
+- **When an ending is complete.** End moves at one index, after the log's step before it, form an ending only if they
+  name the same seats. It is complete with an end move from at least two seats and from every seat still in the match
+  that it does not name. The kit does not check that a named seat was really missing, so any two seats can end a
+  match of more than two at its top; the rules cannot refuse an ending, only score it.
+- **When it stands.** A complete ending at index k stands unless every seat still in the match has a move above the
+  log's step at k: a match comes back only when every seat in it has played on. One seat alone, the missing one
+  included, never brings a match back.
+- **Where the log stops.** After the log's step at k when the held moves complete one there (a late move included),
+  else after the step before. Of several standing endings, the one at the lowest index stops the match. So a late
+  move counts by itself, and nobody chooses anything after seeing it.
+- **The limit.** An ending drops the steps above its index, each of which lacks a move of some seat still in the match:
+  two or more seats together can drop steps above an index that only the others made, such as a later turn of one
+  seat. A game whose turns of one seat can decide a result says how its rules score an ending.
+- **What the rules are handed.** `Rules::ending` gets the state where the log stops and, when the step at the
+  ending's index is not complete, the moves held for it after the log's last step, one per seat (the lower hash if a
+  seat holds two), a late one included once it arrives; it says how the match ended. When a game says nothing, no one
+  wins and the outcome names the seats the ending named. Every device holding the same moves hands over the same ones.
+- **Two seats.** One seat alone never ends a match this way: a match of two ends as it did (giving up, a draw agreed).
+  There is no clock: when the others end is theirs, and a product may nudge them.
+
 ## The end
 
-The match ends when the rules say the state has ended (with the seats that won, or a draw), when a seat gives up, or
-when a draw is agreed. Nothing fits after the end.
+The match ends when the rules say the state has ended (with the seats that won, or a draw), when a seat gives up, when
+a draw is agreed, or at a standing ending. Nothing fits after the end, but moves for the step an ending stopped at are
+still held, since a late one there is handed to the rules.
 
 ## What a product keeps
 

@@ -3,7 +3,7 @@
 A small kit for turn-based play between people who know each other: a match's moves in order, rules as a pure
 function, fair randomness by commit and reveal, and an end. One game, four in a row, ships with it as the worked
 example and the kit's own test. The design is pp-specs [`programs/play`](https://github.com/people-post/pp-specs/tree/main/programs/play)
-(PL001–PL012).
+(PL001–PL012, PL014–PL015).
 
 The kit draws nothing, matches no strangers, keeps no rankings and holds no stakes. It runs no network and no clock
 of its own.
