@@ -13,11 +13,14 @@
 //
 // so moves cross, a person's two devices move at one index, a device builds on one of two moves it saw alone, records
 // arrive late, and devices restart. At the end everything is delivered, and every record sent is handed to two fresh
-// devices of Bob's, in the order sent and in reverse. The log settles the same way whatever the order: the fresh
+// devices of Bob's, in the order sent and in reverse (again while the log grows, as a carrier gives again what a
+// match refused for being too far ahead of its log). The log settles the same way whatever the order: the fresh
 // devices and every player's device hold the same log length, state and outcome, and each holds what settling from
-// index 0 gives (it settled from the index a record changed).
+// index 0 gives (it settled from the index a record changed). Where one seat made more moves at one index than a
+// match holds, which a device holds depends on their order, so only each device's own settling is checked.
 
 #include "play/Match.h"
+#include "play/Record.h"
 #include "play/games/FourInARow.h"
 #include "../games.h"
 #include "../probe.h"
@@ -26,8 +29,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -172,20 +177,40 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   }
   deliver();
 
-  for (size_t d = 1; d < kDevices; ++d)
-    if (!same(*devices[0], *devices[d]))
-      std::abort();
   // Each settled from the index a record changed; settling from index 0 gives the same.
   for (auto& d : devices)
     if (!MatchProbe::settlesAsFromZero(*d))
+      std::abort();
+  // A seat with more than kHeldPerSeat different moves at one index is past what a match holds: which it holds
+  // depends on the order they came in, and devices may settle differently from there (docs/FORMAT.md § Limits). A
+  // person acting on two devices out of touch with each other can get there across forks; the devices need not agree.
+  std::map<std::pair<uint64_t, Seat>, std::set<MoveHash>> made;
+  for (const Sent& s : sent) {
+    const auto record = decode(s.record);
+    if (record && std::holds_alternative<Move>(*record)) {
+      const Move& m = std::get<Move>(*record);
+      made[{m.index, m.seat}].insert(moveHashOf(s.record));
+    }
+  }
+  for (const auto& [at, hashes] : made)
+    if (hashes.size() > limit::kHeldPerSeat)
+      return 0;
+
+  for (size_t d = 1; d < kDevices; ++d)
+    if (!same(*devices[0], *devices[d]))
       std::abort();
   for (const bool reversed : {false, true}) {
     auto fresh = Match::open(invitation, kAlice, rules, kBob, seedOf(kBob));
     if (!fresh)
       std::abort();
-    for (size_t k = 0; k < sent.size(); ++k) {
-      const Sent& s = sent[reversed ? sent.size() - 1 - k : k];
-      (void)fresh->receive(people[s.from], s.record);
+    // A move more than kAheadOfLog past the log is refused, and a carrier hands what it keeps again: pass over every
+    // record until the log stops growing (in reverse, a log past that limit is held only after a pass).
+    for (uint64_t before = ~uint64_t{0}; before != fresh->length();) {
+      before = fresh->length();
+      for (size_t k = 0; k < sent.size(); ++k) {
+        const Sent& s = sent[reversed ? sent.size() - 1 - k : k];
+        (void)fresh->receive(people[s.from], s.record);
+      }
     }
     if (!same(*fresh, *devices[2]) || !MatchProbe::settlesAsFromZero(*fresh))
       std::abort();
