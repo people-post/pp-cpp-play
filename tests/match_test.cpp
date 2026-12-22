@@ -479,6 +479,53 @@ TEST(Match, AMoveOfTheForkingSeatAfterItsOwnIsNoAnswer) {
   EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
 }
 
+TEST(Match, WhenTheOtherSeatBuildsOnBothItsTwoMovesAreAForkOfItsOwn) {
+  // pp-specs PL011's last case. Bob made two moves at one index; Alice's two devices build one on each: the two weigh
+  // the same and the lower stands. Bob answers on the higher's branch, and it stands. Alice's two moves are now her own
+  // fork, with the same window one index later the other way round: until she answers on the branch Bob built on,
+  // Bob could still tie it by answering the other. Once she has, neither goes back alone.
+  TwoMoves r = bobMovesTwice();
+  const uint64_t before = matchOf(r.t, 0).length();
+  Match aliceHigh = holding(r.t, kAlice, {&r.higher});
+  const Bytes onHigher = playOne(aliceHigh);
+  Match aliceLow = holding(r.t, kAlice, {&r.lower});
+  const Bytes onLower = playOne(aliceLow);
+  Match m = holding(r.t, kAlice, {&r.higher, &r.lower, &onHigher, &onLower});
+  EXPECT_EQ(m.state()[0], r.total + addedBy(r.lower) + 1) << "both built on: the lower stands";
+
+  Match bob = holding(r.t, kBob, {&r.higher, &onHigher});
+  const Bytes bobOnHigher = playOne(bob);
+  m.receive(kBob, bobOnHigher);
+  EXPECT_EQ(m.length(), before + 3);
+  EXPECT_EQ(m.state()[0], r.total + addedBy(r.higher) + 2) << "Bob answered on the higher's branch";
+
+  // While Alice has not answered, Bob's answer on the other branch would tie it again, and the lower would stand.
+  Match otherBob = holding(r.t, kBob, {&r.lower, &onLower});
+  const Bytes bobOnLower = playOne(otherBob);
+  Match open = holding(r.t, kAlice, {&r.higher, &r.lower, &onHigher, &onLower, &bobOnHigher, &bobOnLower});
+  EXPECT_EQ(open.state()[0], r.total + addedBy(r.lower) + 2);
+
+  // Alice answers Bob on the higher's branch: the window is closed. Bob's answer on the lower branch, and an offer
+  // Alice makes after her own move there, move nothing back.
+  Match alice = holding(r.t, kAlice, {&r.higher, &onHigher, &bobOnHigher});
+  const Bytes aliceAgain = playOne(alice);
+  m.receive(kAlice, aliceAgain);
+  ASSERT_EQ(m.length(), before + 4);
+  const Bytes state = m.state();
+  m.receive(kBob, bobOnLower);
+  ASSERT_TRUE(aliceLow.offerDraw());
+  const Bytes offerOnLower = aliceLow.takeOutbox().back();
+  m.receive(kAlice, offerOnLower);
+  EXPECT_EQ(m.length(), before + 4);
+  EXPECT_EQ(m.state(), state);
+  EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
+  // A device that gets every one of these records, in the reverse order, holds the same.
+  Match reversed = holding(
+      r.t, kAlice, {&offerOnLower, &aliceAgain, &bobOnLower, &bobOnHigher, &onLower, &onHigher, &r.lower, &r.higher});
+  EXPECT_EQ(reversed.length(), m.length());
+  EXPECT_EQ(reversed.state(), m.state());
+}
+
 TEST(Match, AMatchOfMoreThanTwoPlayersIsRefused) {
   // The fork rule is decided for two seats only (pp-specs PL011); the format still carries a list of players.
   auto rules = std::make_shared<testing::HighRoll>();

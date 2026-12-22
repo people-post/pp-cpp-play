@@ -107,10 +107,12 @@ PL010). The seed never travels and is never stored by the kit. A secret is
 
 where `exchange` is the index of the exchange's first move and `previous` the hash of the move just before it, and
 the sealed payload is the seat's choice (none for chance). A secret names everything it is for: the move before the
-exchange, so that a secret revealed on one branch of the log is never the seat's secret on another (were the log
-replaced from a fork before the exchange, the exchange would begin again at the same index); the sealed payload, so
-that two different choices of one seat never share a secret. A person's devices at the same place derive the same
-secret, so they make the same acceptance, the same start and, for chance, the same commitment: one record.
+exchange, so that the secret differs across a fork before the exchange (were the log replaced from such a fork, the
+exchange would begin again at the same index, and a secret revealed on the first branch would otherwise be the seat's
+secret on the second); the sealed payload, so that two different choices of one seat never share a secret. Across a
+fork inside the exchange (two moves at one of its indices) a seat's secret for the same choice is the same. A
+person's devices at the same place derive the same secret, so they make the same acceptance, the same start and, for
+chance, the same commitment: one record.
 
 Nothing in the checks below depends on another player deriving honestly: a receiver checks a secret only against its
 commitment.

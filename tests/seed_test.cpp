@@ -163,11 +163,12 @@ TEST(Seed, OneSeatsTwoSealedChoicesAtOneIndexHaveSecretsOfTheirOwn) {
   }
 }
 
-TEST(Seed, ASecretRevealedOnOneBranchIsNotTheSeatsSecretOnAnother) {
-  // Alice's two devices play different moves at index 1. On each branch a device of each person then commits and
-  // reveals in the chance exchange that begins at index 2. The two branches weigh the same, so the lower hash at index
-  // 1 stands, and the devices that played the other branch go over to it. Alice's secret on that branch is not the one
-  // she revealed on the branch that lost: a secret names the move before its exchange (pp-specs PL010).
+TEST(Seed, ASecretRevealedOnABranchThatLostAtAForkBeforeItsExchangeIsNotTheSeatsSecretOnTheOther) {
+  // The fork is before the exchange: Alice's two devices play different moves at index 1. On each branch a device of
+  // each person then commits and reveals in the chance exchange that begins at index 2. The two branches weigh the
+  // same, so the lower hash at index 1 stands, and the devices that played the other branch go over to it. Alice's
+  // secret on that branch is not the one she revealed on the branch that lost: a secret names the move before its
+  // exchange (pp-specs PL010). (Across a fork inside an exchange a seat's secret is the same.)
   Fork f(std::make_shared<testing::PlayThenRoll>());
   ASSERT_EQ(f.a1->turn().seats, std::vector<Seat>{0});
   const uint8_t three = 3, five = 5;

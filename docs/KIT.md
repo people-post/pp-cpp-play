@@ -1,7 +1,8 @@
 # How the kit holds a match
 
 What every player's device does with a match's records, so that all of them hold the same log and the same state
-(pp-specs `programs/play` PL004–PL007, PL010–PL012). The bytes are in [FORMAT.md](FORMAT.md); this is what is done with them.
+(pp-specs `programs/play` PL004–PL007, PL010–PL012). The bytes are in [FORMAT.md](FORMAT.md); this is what is done with
+them.
 
 ## The parts
 
@@ -97,6 +98,18 @@ forking seat cannot switch between its two. If the other seat built on both, its
 the same window applies to them, one index later and the other way round. With derived secrets the window opens only
 when a person really moved on two devices at once.
 
+**Known limit: the window in a chance exchange** (open in pp-specs). A seat that makes two different commitments at one
+index of a chance exchange, and gets each answered and revealed on by a different device of the other person (each
+device held one of the two first), can then reveal only on the branch whose outcome it likes: the branch it reveals on
+outweighs the other. It chooses among as many outcomes as it got answered, at most the held limit (4). It needs the
+other person on two devices at once and the two commitments reaching them in a different order; with one device it
+cannot happen (a commit on the other branch is never made, and a move cannot be moved under another `previous`). An
+honest person never makes two different chance commitments at one place (every device derives the same record), so a
+kit following this one never opens it; a seat that does is not following it. No game in this kit has chance after the
+start, and the start is not exposed (a person's devices make one acceptance). Two such commitments of one seat are
+proof against that seat, so a rule could end the match naming it; that is decided with the first game that has chance
+in play, before the format freezes.
+
 A late second build on the lower-hash of two moves no longer replaces the log from that index, as it could under the
 first rule (pp-specs PL005, found building this kit): `tests/resume_test.cpp`,
 `ALateSecondBuildOnTheLowerOfTwoMovesNoLongerRewindsTheLog`.
@@ -126,8 +139,9 @@ The rules say who may move now, and how:
 A commitment binds a seat's secret and choice to the match and to the index where the exchange began (its bytes are
 in [FORMAT.md](FORMAT.md) § Values made from secrets); a reveal carries the secret and the choice, and fits only if it
 matches the commitment. The secret is derived from the seed, the match, that index, the move before it, the seat and
-the choice (FORMAT.md § Secrets): a person's devices make the same commitment for chance at the same place; a secret
-revealed on one branch of the log is never the seat's secret on another; two different choices never share one. A
+the choice (FORMAT.md § Secrets): a person's devices make the same commitment for chance at the same place; the
+secret differs across a fork before the exchange, so one revealed on a branch that lost is not the seat's secret on
+the branch that stands; two different choices never share one. A
 commit that loses the exchange's first index to a move outside the exchange (a draw offer) finds the exchange
 beginning later: it is made again from the same choice, with the secret for the index where it now begins. A reveal
 comes only after every seat in the exchange has committed. A seat that does not reveal has not moved: the match waits.
@@ -219,3 +233,10 @@ their limits: 64 sealed choices with 1 to 8 commit moves each, 64 move hashes of
 records. Decoding them is a decoder of stored bytes, so it has a fuzz target. A match never keeps more than that: it
 makes no move while 64 records wait in its outbox (the product hands them to the carrier first), and no sealed
 commitment while 64 choices are in play.
+
+## Open
+
+- **The window in a chance exchange** (§ The log, known limit): whether two different chance commitments of one seat at
+  one place end the match naming it. Open in pp-specs, for the first game with chance in play.
+- **The seed in memory** is plain bytes (`Seed`); it moves to pp-cpp-common's type for secret bytes, wiped when freed,
+  once that exists.

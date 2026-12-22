@@ -682,8 +682,9 @@ Roe<void> Match::commitWith(Bytes choice, std::optional<MoveHash> lost) {
     if (again ? again->commits.size() >= limit::kCommitsPerChoice : sealed_.size() >= limit::kKeptEntries)
       return Error("too many sealed choices kept");
   }
-  // The secret names the exchange where it is used: the index it began at and the move before it, so a secret
-  // revealed on one branch of the log is never the seat's secret on another (pp-specs PL010).
+  // The secret names the exchange where it is used: the index it began at and the move before it, so it differs across
+  // a fork before the exchange: were the log replaced from one, the seat's secret revealed on the first branch is not
+  // its secret on the second (pp-specs PL010). Across a fork inside the exchange it is the same secret.
   const uint64_t exchange = position_.exchange ? position_.exchange->begun : log_.size();
   const Digest secret = exchangeSecret(seed_, id_, exchange, log_.at(exchange - 1), self_, choice);
   const Digest c = commitmentOf(id_, exchange, self_, secret, choice);
