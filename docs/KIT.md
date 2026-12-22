@@ -65,8 +65,9 @@ can replace it only with a move of its own at the same index whose hash is lower
 the kit offers, and there is no acknowledgement record.
 
 **What a match holds.** Every move received is held, but within limits ([FORMAT.md](FORMAT.md) § Limits): only from
-its seat's person, not too far past the log, and a few per seat at one index. The log is settled again from index 0
-each time something arrives, so a device rebuilding a match from n records does work that grows with n².
+its seat's person, not too far past the log, and a few per seat at one index. When something arrives the log is settled
+again from the index before the one it changed (a move at an index can change which move stands at the one before
+it, by the tie rule), not from index 0; the result is the same as settling from index 0, which the tests check.
 
 **Out of step.** A move that would fit but for its state hash means the players' devices computed different states
 from the same log: a fault in the rules or the kit, not a bad move. It is not on the log, and nothing built on it is;
@@ -94,9 +95,11 @@ exchange has committed. A seat that does not reveal has not moved: the match wai
 These are moves too: each takes the next index, and contends for it with any other move there by the rule above.
 
 - **Giving up** may be made by any seat at any index after the start, whoever is to move: it is the only way on when
-  another seat will not reveal (PL007). The match ends with that seat having given up. What giving up does when more than two
-  seats play is not decided yet: for now it ends the match for everyone, and the result names who gave up. Do not
-  read that as the rule for more than two.
+  another seat will not reveal (PL007). What a seat's giving up does to the match is the rules' to say; when they say
+  nothing, the match ends. The rules have no way to say it yet, so today it always ends: the outcome is "gave up" and
+  names the seat that gave up, and no one else wins, however many seats play. (A game for more than two that lets the
+  others play on would get a rules function for it, added when such a game exists; a match always ends under the rules
+  version it started with.)
 - **Offering a draw** may be made by any seat at any index after the start, whoever is to move, when no offer stands.
   It stands until a move that plays, commits or reveals, by anyone: playing on declines it.
 - **Accepting a draw** may be made by any seat but the one that offered, while the offer stands. The match ends drawn
@@ -109,11 +112,32 @@ when a draw is agreed. Nothing fits after the end.
 
 ## What a product keeps
 
-The records, through the carrier: a new device rebuilds the match by receiving them all again. The secrets this
-device committed to: a match cannot reveal a secret it lost, and its seat can then only give up.
+Two things, each in its own place:
 
-**Open (not built yet).** Only the device that committed can reveal: a person's other device rebuilds the match from
-the records, but not the secret, and waits for the device that has it. And today a match does not survive its device
-restarting between a commit and its reveal, nor an inviter's device restarting before index 0 (it holds the start
-secret). The kit does not yet give what must be kept to go on, nor open a match again from it: that is the first
-thing a product's restart needs from the kit, and nothing should be built that assumes it.
+- **The records**, through the carrier: every device of every player rebuilds the match by receiving them all again.
+- **What this device must keep to go on** (`Match::keep`): bytes the product stores beside the match, on this device
+  only. They hold what no record carries:
+  - the inviter's start secret, until index 0 is on the log;
+  - each commitment this device made and has not revealed yet: the exchange, the secret and the choice;
+  - the hashes of this device's own moves, and of those already made again after losing their index (so a restarted
+    device makes a lost move again exactly as it would have);
+  - the outbox: records made but not yet handed to the carrier.
+
+  They are as private as the secrets in them: the product keeps them like a key, and never sends them.
+
+**Restarting.** `Match::resume(invitation, kept, rules, self)` opens the match again from the invitation and the kept
+bytes; the carrier's records then come in as on any device (`exchange`), and the match settles to where it was. A
+match's kept bytes change whenever this device makes a move or starts the match, so a product stores them **before**
+handing the outbox to the carrier: `keep()`, store, then `exchange()`. A device that dies after storing and before
+sending sends the same records again when it resumes (the carrier gives them more than once anyway); a device that
+dies before storing has made no move anyone saw.
+
+**The kept bytes** are this device's own, not the format's: they never travel, and no other device reads them. They
+start with a version byte (`1`), use the same binary profile as the records (FORMAT.md), and are refused whole when
+they do not decode, name another match, or exceed the limits a match holds (FORMAT.md § Limits). Decoding them is a
+decoder of stored bytes, so it has a fuzz target.
+
+**Only the device that committed can reveal.** A person's other device rebuilds the match from the records, but not
+the secrets: it can play, offer and accept draws and give up, and in an exchange it waits for the device that
+committed. Secrets are not copied to a person's other devices; that would need a record of its own and keys for it,
+for a rare case, and waits for a real need.
