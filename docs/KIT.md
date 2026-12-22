@@ -269,8 +269,12 @@ commitment while 64 choices are in play.
   - **Moves another seat built on first, then the lowest hashes.** The undo above fails: the move built on ranks
     first. Devices agreed past the limit in the match fuzz target, given every record again until a pass brings
     nothing new. That rests on the carrier giving back every record it keeps, as `exchange()` asks it each round: a
-    move refused before its answer came is held only when given again after it. That rounds of giving again always
-    end, against a seat making many moves, is shown by the fuzz target only, not yet argued.
+    move refused before its answer came is held only when given again after it. Why the passes end, for a fixed set
+    of records: count the indices whose held moves are not yet fixed. The top index ranks by hash alone and is fixed
+    after one pass, and each index below is fixed one pass after the one above it, so H+1 passes for H indices. The
+    gap is the limit on how far ahead a move may be: it ties the high indices to the log's length, which depends on
+    how forks below settle, so a cycle is not ruled out. Measuring "how far ahead" along the move's own chain would
+    close it, if that still bounds what one sender can make a device keep.
 
   The second is the candidate. A change to what is held is a format change, to settle before the format freezes,
   with the carrier's giving again stated as a requirement.
