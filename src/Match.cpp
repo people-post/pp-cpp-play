@@ -60,6 +60,10 @@ std::vector<Bytes> Rules::moves(std::span<const uint8_t>, Seat) const {
   return {};
 }
 
+std::optional<Outcome> Rules::ending(std::span<const uint8_t>, std::span<const HeldMove>) const {
+  return std::nullopt;
+}
+
 Match::Match(std::shared_ptr<const Rules> rules, Invitation invitation, MatchId id, PlayerId self, const Seed& seed)
     : rules_(std::move(rules)),
       invitation_(std::move(invitation)),
@@ -201,6 +205,10 @@ Match::Fit Match::fits(const Held& m, uint64_t index, const Position& at) const 
       case Action::GiveUp:
         allowed = true;
         break;
+      case Action::End:
+        // One seat alone never ends a match: a match of two ends by giving up or a draw agreed (pp-specs PL014).
+        allowed = players > 2;
+        break;
       case Action::OfferDraw:
         allowed = !at.drawOffer;
         break;
@@ -265,6 +273,8 @@ Match::Position Match::apply(const Held& m, const Position& at, const Position& 
       case Action::GiveUp:
         next.outcome = Outcome{Outcome::Kind::GaveUp, {mv.seat}};
         return next;
+      case Action::End:
+        return next; // never part of a step: an ending stops the log (stopAtEnding)
       case Action::OfferDraw:
         next.drawOffer = mv.seat;
         next.drawAccepted.clear();
@@ -340,7 +350,7 @@ std::vector<Match::Candidate> Match::completeSteps(uint64_t index, const MoveHas
   // move of every seat the turn names, and a seat with two makes two steps (docs/KIT.md § The log).
   std::map<Seat, std::vector<std::pair<MoveHash, const Held*>>> bySeat;
   for (const auto& [hash, m] : bucket->second) {
-    if (m.move.previous != previous)
+    if (m.move.previous != previous || m.move.action == Action::End)
       continue;
     const Fit f = fits(m, index, at);
     if (f == Fit::OutOfStep && outOfStep && !*outOfStep)
@@ -461,6 +471,84 @@ void Match::settleFrom(uint64_t from) {
     positions_.push_back(at);
   }
   position_ = std::move(at);
+  stopAtEnding();
+}
+
+void Match::stopAtEnding() {
+  // The log is settled as though no end moves were held; the lowest standing ending then stops it (pp-specs PL014,
+  // docs/KIT.md § Ending a match).
+  stop_.reset();
+  const size_t players = invitation_.players.size();
+  if (players < 3)
+    return;
+  for (uint64_t k = 1; k <= log_.size(); ++k) {
+    const auto bucket = moves_.find(k);
+    if (bucket == moves_.end())
+      continue;
+    std::set<Seat> enders;
+    for (const auto& [hash, m] : bucket->second) {
+      if (m.move.action == Action::End && m.move.previous == log_[k - 1].hash && fits(m, k, positions_[k]) == Fit::Yes)
+        enders.insert(m.move.seat);
+    }
+    if (enders.size() < 2)
+      continue;
+    // Void when every seat has moved above the log's step at k: the match came back.
+    if (k < log_.size() && seatsAbove(k).size() == players)
+      continue;
+    if (k < log_.size()) {
+      // The step at k is complete: the log stops after it, handing the rules no moves.
+      Position at = positions_[k + 1];
+      if (!at.outcome)
+        at.outcome = rules_->ending(at.state, {}).value_or(Outcome{Outcome::Kind::Ended, {}});
+      position_ = std::move(at);
+      stop_ = k + 1;
+      return;
+    }
+    // The step at k is open: the log stops before it, and the rules are handed its moves held, one per seat (the lower
+    // hash), in seat order.
+    Position at = positions_[k];
+    std::map<Seat, HeldMove> open;
+    for (const auto& [hash, m] : bucket->second) {
+      if (m.move.previous == log_[k - 1].hash && ofTheTurn(m.move.action) && !open.contains(m.move.seat) &&
+          fits(m, k, at) == Fit::Yes)
+        open.emplace(m.move.seat, HeldMove{m.move.seat, m.move.action, m.move.payload});
+    }
+    std::vector<HeldMove> hands;
+    for (auto& [seat, h] : open)
+      hands.push_back(std::move(h));
+    std::optional<Outcome> scored = rules_->ending(at.state, hands);
+    if (!scored) {
+      scored = Outcome{Outcome::Kind::Ended, {}};
+      for (Seat s : turnAt(at).seats)
+        if (!open.contains(s))
+          scored->seats.push_back(s);
+      std::sort(scored->seats.begin(), scored->seats.end());
+    }
+    at.outcome = std::move(scored);
+    position_ = std::move(at);
+    stop_ = k;
+    return;
+  }
+}
+
+std::set<Seat> Match::seatsAbove(uint64_t k) const {
+  // The seats with a move in a complete step on some branch above the log's step at k, walked breadth first.
+  std::set<Seat> seats;
+  struct Node {
+    uint64_t index;
+    MoveHash hash;
+    Position after;
+  };
+  std::vector<Node> nodes{{k, log_[k].hash, positions_[k + 1]}};
+  for (size_t n = 0; n < nodes.size() && seats.size() < invitation_.players.size(); ++n) {
+    const Node node = nodes[n];
+    for (const Candidate& c : completeSteps(node.index + 1, node.hash, node.after, nullptr)) {
+      for (const Held* m : c.moves)
+        seats.insert(m->move.seat);
+      nodes.push_back(Node{node.index + 1, c.hash, applyStep(c, node.after)});
+    }
+  }
+  return seats;
 }
 
 std::vector<uint64_t> Match::weights(const std::vector<Candidate>& steps, uint64_t index, const Position& at) const {
@@ -637,8 +725,11 @@ Receipt Match::receive(const PlayerId& from, std::span<const uint8_t> bytes) {
   }
   if (const auto bucket = moves_.find(move.index); bucket != moves_.end()) {
     const MoveHash hash = moveHashOf(bytes);
-    const auto ofSeat = std::count_if(bucket->second.begin(), bucket->second.end(),
-                                      [&](const auto& held) { return held.second.move.seat == move.seat; });
+    // End moves are counted apart from the others: one seat's moves at an index never push out its end move.
+    const bool end = move.action == Action::End;
+    const auto ofSeat = std::count_if(bucket->second.begin(), bucket->second.end(), [&](const auto& held) {
+      return held.second.move.seat == move.seat && (held.second.move.action == Action::End) == end;
+    });
     if (!bucket->second.contains(hash) && static_cast<size_t>(ofSeat) >= limit::kHeldPerSeat)
       return Receipt::Refused;
   }
@@ -883,6 +974,20 @@ Roe<void> Match::reveal() {
 
 Roe<void> Match::giveUp() {
   return make(Action::GiveUp, {});
+}
+Roe<void> Match::end() {
+  if (!started())
+    return Error("the match has not started");
+  if (invitation_.players.size() < 3)
+    return Error("a match of two ends by giving up or a draw agreed");
+  // Every device of the person makes the same end move here: one record.
+  const uint64_t index = log_.size();
+  if (const auto bucket = moves_.find(index); bucket != moves_.end()) {
+    for (const auto& [hash, m] : bucket->second)
+      if (m.move.seat == self_ && m.move.action == Action::End && m.move.previous == previousAt(index))
+        return Error("this seat has ended here");
+  }
+  return make(Action::End, {});
 }
 Roe<void> Match::offerDraw() {
   return make(Action::OfferDraw, {});

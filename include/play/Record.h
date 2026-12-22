@@ -56,6 +56,7 @@ enum class Action : uint8_t {
   GiveUp = 4,
   OfferDraw = 5,
   AcceptDraw = 6,
+  End = 7, // an ending: the step open here is not completed (pp-specs PL014); not part of a step
 };
 
 struct Invitation {

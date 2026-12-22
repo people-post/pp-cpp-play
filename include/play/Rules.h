@@ -31,12 +31,22 @@ struct Turn {
   bool operator==(const Turn&) const = default;
 };
 
+/** A move held for the step an ending stopped at (docs/KIT.md § Ending a match): what the rules are handed. */
+struct HeldMove {
+  Seat seat = 0;
+  Action action = Action::Play;
+  Bytes payload;
+  bool operator==(const HeldMove&) const = default;
+};
+
 /** How a match ended. */
 struct Outcome {
   enum class Kind : uint8_t {
     Won,    // `seats` won
     Drawn,  // no one won (by the rules, or agreed)
     GaveUp, // `seats` holds the one that gave up
+    Ended,  // an ending stopped the match (pp-specs PL014), scored by the kit: `seats` holds the seats with no move
+            // held for the step it stopped at (none when it stopped after a complete step)
   };
   Kind kind = Kind::Drawn;
   std::vector<Seat> seats;
@@ -66,6 +76,12 @@ public:
   virtual Roe<Bytes> chance(std::span<const uint8_t> state, const Digest& value) const;
   /** How the game ended in `state`, or nothing while it goes on. */
   virtual std::optional<Outcome> outcome(std::span<const uint8_t> state) const = 0;
+
+  /** How an ending scores (pp-specs PL014, docs/KIT.md § Ending a match): `state` where the log stops, and when the
+   *  step at the ending's index is not complete, the moves held for it, one per seat in seat order, a late one included
+   *  once it arrives. Nothing: the kit's default (Outcome::Kind::Ended). Only a game that scores endings overrides it.
+   */
+  virtual std::optional<Outcome> ending(std::span<const uint8_t> state, std::span<const HeldMove> open) const;
 
   /** The moves `seat` may play in `state`, when the game can list them (a hint, a computer player); empty when it
    *  cannot. */

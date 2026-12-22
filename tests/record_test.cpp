@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
 namespace pp::play {
 namespace {
@@ -90,6 +91,33 @@ TEST(Record, AMovesBytesAndItsHash) {
                     "03" + "0000000000000020" + "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
   EXPECT_EQ(moveHashOf(*bytes).bytes,
             digestFromHex("46b4b8886db2e150e7540b4d87bba95f220c9f4a53c2d934be2283e77a5d1b47"));
+}
+
+TEST(Record, AnEndMovesBytesAndItsHash) {
+  // An end move names no seats: its payload is empty (pp-specs PL014, amended).
+  Move move;
+  move.match.bytes = digestFromHex(kMatchIdHex);
+  move.index = 5;
+  move.previous.bytes.fill(0x11);
+  move.seat = 2;
+  move.state.bytes.fill(0x22);
+  move.action = Action::End;
+  const auto bytes = encode(move);
+  ASSERT_TRUE(bytes);
+  EXPECT_EQ(*bytes, fromHex(std::string("0103") + kMatchIdHex + "0000000000000005" + std::string(64, '1') + "02" +
+                            std::string(64, '2') + "07" + "0000000000000000"));
+  EXPECT_EQ(moveHashOf(*bytes).bytes,
+            digestFromHex("f34e8f21687e918844e5f163e7f9cfec3dca03f5378d984a23e3838c0b0ab3e2"));
+}
+
+TEST(Record, AStepsHash) {
+  // A step of one hashes as its move; a step of more as the label over its moves' hashes in seat order.
+  MoveHash a, b;
+  a.bytes.fill(1);
+  b.bytes.fill(2);
+  EXPECT_EQ(stepHashOf(std::vector<MoveHash>{a}), a);
+  EXPECT_EQ(stepHashOf(std::vector<MoveHash>{a, b}).bytes,
+            digestFromHex("c10bd9a705cf2e2b828f666dbe1ad63f8e54bf66b8d15e2d4ee69e3fb0507660"));
 }
 
 TEST(Record, WhatIsEncodedDecodesTheSame) {
@@ -179,6 +207,9 @@ TEST(Record, ValuesOutsideTheLimitsAreNeitherEncodedNorDecoded) {
   move.action = Action::GiveUp;
   move.payload = {1}; // empty
   EXPECT_FALSE(encode(move));
+  move.action = Action::End;
+  move.payload = {1}; // empty: an end move names no seats (pp-specs PL014)
+  EXPECT_FALSE(encode(move));
   move.action = Action::Play;
   move.payload.assign(limit::kPayloadBytes + 1, 0);
   EXPECT_FALSE(encode(move));
@@ -186,7 +217,7 @@ TEST(Record, ValuesOutsideTheLimitsAreNeitherEncodedNorDecoded) {
   // The decoder refuses the same: a move with an action no version-1 record has.
   Move good;
   Bytes bytes = *encode(good);
-  bytes[2 + 32 + 8 + 32 + 1 + 32] = 7; // the action
+  bytes[2 + 32 + 8 + 32 + 1 + 32] = 8; // the action
   EXPECT_EQ(faultOf(bytes), static_cast<int32_t>(RecordFault::OutOfLimits));
   // And an invitation whose inviter is not one of its seats.
   Bytes invBytes = *encode(anInvitation());

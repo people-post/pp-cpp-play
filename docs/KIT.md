@@ -198,28 +198,33 @@ again after it.
 
 ## Ending a match
 
-A step a seat does not complete may end the match (pp-specs PL014). An end move (action `end`) names the seats it
-waits for. It is not a move that competes at its index: the log is settled as though no end moves were held, and end
-moves are not weighed and add no changes of seat; an ending then stops the log.
+A step a seat does not complete may end the match (pp-specs PL014): `Match::end()` makes an end move (action `end`,
+naming no seats) at the step open at the head of the log. It is not a move that competes at its index: the log is
+settled as though no end moves were held, and end moves are not weighed and add no changes of seat; an ending then
+stops the log. A seat's devices make the same end move there, so a seat has one end move at an index after a given
+step; they are held apart from its other moves ([FORMAT.md](FORMAT.md) § Limits).
 
-- **When an ending is complete.** End moves at one index, after the log's step before it, form an ending only if they
-  name the same seats. It is complete with an end move from at least two seats and from every seat still in the match
-  that it does not name. The kit does not check that a named seat was really missing, so any two seats can end a
-  match of more than two at its top; the rules cannot refuse an ending, only score it.
+- **When an ending is complete.** End moves at one index, after the log's step before it, from at least two seats. The
+  kit does not check that any seat was missing, so any two seats can end a match of more than two at its top; the rules
+  cannot refuse an ending, only score it.
 - **When it stands.** A complete ending at index k stands unless every seat still in the match has a move above the
   log's step at k: a match comes back only when every seat in it has played on. One seat alone, the missing one
   included, never brings a match back.
 - **Where the log stops.** After the log's step at k when the held moves complete one there (a late move included),
   else after the step before. Of several standing endings, the one at the lowest index stops the match. So a late
-  move counts by itself, and nobody chooses anything after seeing it.
+  move counts by itself, and nobody chooses anything after seeing it. A give-up at the ending's index is a step of one
+  that completes it: the match ends as given up, in any order of arrival.
 - **The limit.** An ending drops the steps above its index, each of which lacks a move of some seat still in the match:
   two or more seats together can drop steps above an index that only the others made, such as a later turn of one
   seat. A game whose turns of one seat can decide a result says how its rules score an ending.
-- **What the rules are handed.** `Rules::ending` gets the state where the log stops and, when the step at the
-  ending's index is not complete, the moves held for it after the log's last step, one per seat (the lower hash if a
-  seat holds two), a late one included once it arrives; it says how the match ended. When a game says nothing, no one
-  wins and the outcome names the seats the ending named. Every device holding the same moves hands over the same ones.
-- **Two seats.** One seat alone never ends a match this way: a match of two ends as it did (giving up, a draw agreed).
+- **What the rules are handed.** `Rules::ending` gets the state where the log stops and, when the step at the ending's
+  index is not complete, the moves held for it after the log's last step, one per seat in seat order (the lower hash if
+  a seat holds two), a late one included once it arrives; it says how the match ended. When a game says nothing, the
+  outcome is `Outcome::Kind::Ended`, naming the seats the turn names with no move held for that step: like the hand-over
+  it follows what is held, so a late move changes it. An ending above a complete step names no seat. Every device
+  holding the same moves hands over the same ones (`tests/ending_test.cpp`).
+- **Two seats.** One seat alone never ends a match this way: a match of two ends as it did (giving up, a draw agreed),
+  and `Match::end()` and end moves are refused there.
   There is no clock: when the others end is theirs, and a product may nudge them.
 
 ## The end
@@ -332,6 +337,8 @@ commitment while 64 choices are in play.
     close it, if that still bounds what one sender can make a device keep.
 
   The second is the candidate. A change to what is held is a format change, to settle before the format freezes,
-  with the carrier's giving again stated as a requirement.
+  with the carrier's giving again stated as a requirement. End moves are held apart, 4 per seat at one index: an honest
+  seat makes one there (after the log's step before), so only a seat ending on more than four branches at one index
+  reaches the same gap, and it can make devices disagree whether its own ending is complete.
 - **The seed in memory** is plain bytes (`Seed`); it moves to pp-cpp-common's type for secret bytes, wiped when freed,
   once that exists.

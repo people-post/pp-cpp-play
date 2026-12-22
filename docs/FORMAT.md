@@ -78,8 +78,7 @@ from one seat names the one with the lower hash; after it, another acceptance fr
 | play | the game's encoding of the move (the game sets a smaller limit if it wants) |
 | commit | 32 bytes: the commitment (below) |
 | reveal | 32 bytes of secret, then the sealed payload (up to 992 bytes; none for chance alone) |
-| give up, offer a draw, accept a draw | empty |
-| end | 1 byte: the seats the ending names, bit `s` for seat `s`; at least one, each below the number of players, not the move's own seat |
+| give up, offer a draw, accept a draw, end | empty: an end move names no seats (pp-specs PL014), so a seat's devices make one end move at an index after a given step |
 
 **A move's hash** is `SHA-256("pp-play-move-v1" ‖ move)`, over the move record as it travels.
 
@@ -164,7 +163,8 @@ What a device holds of a match besides its log is bounded too, so that no one ca
 |--------------------|-------|
 | who sends a move | only the person of the move's seat; a move from anyone else is refused |
 | how far ahead | a move's `index` at most 64 past the log's length; one further is refused for now, and the carrier brings it again once the log has caught up |
-| one seat at one index | 4 moves held (a person's devices, and a move made again after losing its index), end moves included; a further different one is refused |
+| one seat at one index | 4 moves held (a person's devices, and a move made again after losing its index), end moves not counted; a further different one is refused |
+| one seat's end moves at one index | 4 held, apart from its other moves (one per step before; an honest seat makes one); a further different one is refused |
 | acceptances of one seat | 4 held; a further different one is refused |
 
 A person's devices make one acceptance, so an honest seat never comes near the acceptance limit. Moves at one index

@@ -78,6 +78,9 @@ public:
   Roe<void> commit(std::span<const uint8_t> choice); // a sealed choice, or none for chance
   Roe<void> reveal();
   Roe<void> giveUp();
+  // Ends the match at the step open now, which a seat does not complete (pp-specs PL014, docs/KIT.md § Ending a
+  // match): a match of three or more; it ends once a second seat ends there, unless every seat plays on.
+  Roe<void> end();
   Roe<void> offerDraw();
   Roe<void> acceptDraw();
 
@@ -94,8 +97,9 @@ public:
   Due due() const;
   /** Whether index 0 is on the log (every seat accepted and the inviter started). */
   bool started() const { return !log_.empty(); }
-  /** The number of steps on the log (a step of one per move, where every turn names one seat). */
-  size_t length() const { return log_.size(); }
+  /** The number of steps on the log (a step of one per move, where every turn names one seat), where an ending
+   *  stopped it if one did. */
+  size_t length() const { return stop_ ? *stop_ : log_.size(); }
   /** The game's state (empty before the start). */
   const Bytes& state() const { return position_.state; }
   /** Who may move now (no seats before the start and after the end). */
@@ -165,6 +169,10 @@ private:
   Position apply(const Held& m, const Position& at, const Position& base) const;
   // Settles the log again from `index` (no further than its head): what stands before it is unchanged.
   void settleFrom(uint64_t index);
+  // After settling: the lowest standing ending stops the match (its length in `stop_`, its position in `position_`).
+  void stopAtEnding();
+  // The seats with a move in a complete step on any branch above the log's step at `k`.
+  std::set<Seat> seatsAbove(uint64_t k) const;
   // The weight of each of `steps`, the complete steps at `index` after `at` (docs/KIT.md § The log): the most changes
   // of seat along a branch of held, complete steps that starts with it, each step's moves read in seat order.
   std::vector<uint64_t> weights(const std::vector<Candidate>& steps, uint64_t index, const Position& at) const;
@@ -221,7 +229,8 @@ private:
   std::set<MoveHash> resent_;       // own moves already made again after losing their index
   std::vector<Step> log_;           // the settled log
   std::vector<Position> positions_; // before each index of the log, and after it: one more than the log
-  Position position_;               // after the log
+  Position position_;               // after the log, or where an ending stopped it
+  std::optional<uint64_t> stop_;    // the log's length where an ending stopped it
   std::optional<MoveHash> outOfStep_;
   uint64_t outOfStepIndex_ = 0;
   std::vector<Sealed> sealed_; // this device's sealed choices not finished with
