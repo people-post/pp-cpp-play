@@ -116,27 +116,30 @@ in `tests/known_limit_test.cpp`:
   secret is the same on every branch built on the step before. The seat commits, the other person commits and a device
   of theirs reveals; the seat now knows that secret and makes a second commitment at the same index whose outcome with
   it is the one it wants. The other person's one commitment makes a second complete step with it, so nothing more is
-  asked of them but a reveal there, which a second device of theirs holding only that step makes by itself. The seat
-  reveals there and not on the first: only that branch has a complete step of reveals, so it stands, and the seat sets
-  the outcome.
+  asked of them but a reveal there, which, for chance, a second device of theirs holding only that step makes by itself.
+  The seat reveals there and not on the first: only that branch has a complete step of reveals, so it stands, and the
+  seat sets the outcome. A sealed choice is revealed only by the device that made it, so for a sealed choice no second
+  device reveals there (`ASealedChoiceIsNotRevealedByASecondDeviceThatHoldsOnlyTheSecondStep`): what is left is the
+  stall below.
 - **Two open moves before a chance turn.** Each of the other person's devices answers the exchange on the branch it
   holds; the secrets differ by branch, so the seat cannot set an outcome, but it sees one on each and reveals on the one
   it likes: a choice among as many outcomes as devices answered. This one needs the other person on two devices at once,
   each holding a different one of the seat's two moves first.
 
-Both need the other person on two devices at once, each holding a different one of the seat's two steps or moves first.
-With one device on the other side neither can happen: a device reveals in an exchange only on the step of commitments it
-first revealed on, and remembers where across a restart (§ What a product keeps). Without that rule one device was
-enough, since a step that is not complete adds no weight: the device that revealed would go over to a second step of
-commitments of lower hash and reveal again by itself (`ADeviceThatRevealedDoesNotRevealAgainOnASecondCommitment`; for a
-sealed choice, `ASealedChoiceIsNotChangedAfterSeeingTheOtherWithOneDeviceOfTheirs`). What it leaves with one device is a
-stall: the log goes over to that step and the device is stuck there, so the seat that committed twice avoids a loss it
-would have taken on the first (§ Open). The device writes down what it made before the carrier gets it, so a restart
-does not make it a second device. No game in this kit has chance after the start, and the start is not exposed (a
-person's devices make one acceptance). Two different chance commitments by one seat after the same step are proof
-against that seat, since every device of a person derives the same one there; two sealed choices are not (a person on
-two devices can choose twice), nor are two open moves. To be decided as one design, with the first game that has chance
-or a sealed choice in play, before the format freezes.
+For chance both need the other person on two devices at once, each holding a different one of the seat's two steps or
+moves first. With one device on the other side neither can happen: a device reveals in an exchange only on the step of
+commitments it first revealed on, and remembers where across a restart (§ What a product keeps). Without that rule one
+device was enough, since a step that is not complete adds no weight: the device that revealed would go over to a second
+step of commitments of lower hash and reveal again by itself
+(`ADeviceThatRevealedDoesNotRevealAgainOnASecondCommitment`; for a sealed choice,
+`ASealedChoiceIsNotChangedAfterSeeingTheOtherWithOneDeviceOfTheirs`). What it leaves with one device is a stall: the log
+goes over to that step and the device is stuck there, so the seat that committed twice avoids a loss it would have taken
+on the first (§ Open). The device writes down what it made before the carrier gets it, so a restart does not make it a
+second device. No game in this kit has chance after the start, and the start is not exposed (a person's devices make one
+acceptance). Two different chance commitments by one seat after the same step are proof against that seat, since every
+device of a person derives the same one there; two sealed choices are not (a person on two devices can choose twice),
+nor are two open moves. To be decided as one design, with the first game that has chance or a sealed choice in play,
+before the format freezes.
 
 A late second build on the lower-hash of two moves no longer replaces the log from that index, as it could under the
 first rule (pp-specs PL005, found building this kit): `tests/resume_test.cpp`,
@@ -188,7 +191,9 @@ again after it.
 - **Giving up** may be made by any seat at any index after the start, whoever is to move: it is the only way on when
   another seat will not reveal (PL007), or when this seat's own secret is out of its reach (§ A seed that no longer
   opens). What a seat's giving up does to the match is the rules' to say; when they say nothing, the match ends
-  (pp-specs PL012): the outcome is "gave up", names the seat that gave up, and no one wins. A rules function for
+  (pp-specs PL012): the outcome is "gave up", names the seat that gave up, and no one wins. A game that says more
+  overrides `Rules::gaveUp`, handed the state before the give-up and the moves held for the step it stood over, as an
+  ending is (§ Ending a match), so a seat cannot dodge an ending's scoring by giving up instead. A rules function for
   playing on without that seat is added when a game needs one; a match ends under the rules version it began with, so
   adding it later breaks nothing. Until then every seat stays in the match to its end.
 - **Offering a draw** may be made by any seat at any index after the start, whoever is to move, when no offer stands.
@@ -307,18 +312,20 @@ commitment while 64 choices are in play.
 
 ## Open
 
-- **The window in a chance exchange** (§ The log, known limit): a second commitment sets a chance outcome or changes a
-  sealed choice when a second device of the other person answers it, and two open moves before a chance turn choose
+- **The window in a chance exchange** (§ The log, known limit): a second commitment sets a chance outcome when a
+  second device of the other person answers it, and two open moves before a chance turn choose
   among outcomes. Open in pp-specs: a rule on two commitments of one seat after the same step, its conditions (the seed
   checked before committing; what a late proof does to a match that went on or ended), and which devices answer a chance
   turn by themselves. For the first game with chance or a sealed choice in play.
-- **The stall a second commitment leaves.** With one device of the other person, a second commitment whose step of
-  commitments has the lower hash moves the log there, and that device, having revealed on the first, is stuck: the seat
-  that committed twice avoids a loss it would have taken on the first step. Counting the moves held in a step that is
-  not complete in the weighing (each seat once) would hold the log on the first step by the honest reveal, but the seat
-  that committed twice can reveal alone on its own step and weigh the same, and the lower hash decides again; counted by
-  changes of seat, an honest reveal after the step's last seat adds nothing. Either way some seats add weight without
-  another. Two commitments of one seat after the same step are what shows it, the open rule above.
+- **The stall a second commitment leaves.** With one device of the other person (any number, for a sealed choice), a
+  second commitment whose step of commitments has the lower hash moves the log there, and the devices that revealed on
+  the first are stuck. The others can only end the match, and the ending hands the rules no reveals for that step, so a
+  seat that has seen how a round came out can void it, with one device of its own. Counting the moves held in a step
+  that is not complete in the weighing (each seat once) would hold the log on the first step by the honest reveal, but
+  the seat that committed twice can reveal alone on its own step and weigh the same, and the lower hash decides again;
+  counted by changes of seat, an honest reveal after the step's last seat adds nothing. Either way some seats add weight
+  without another. Two commitments of one seat after the same step are what shows it, the open rule above; to be decided
+  before a game with a sealed choice reaches a user.
 - **Past the moves held per seat at one index** (FORMAT.md § Limits): which 4 a device holds depends on the order
   they came in, so honest devices can disagree from that index on (`tests/match_test.cpp`,
   `AMoveRefusedPastTheLimitStaysRefusedThoughItWasBuiltOn`). A person acting on several devices out of touch with

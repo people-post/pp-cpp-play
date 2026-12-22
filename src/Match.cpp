@@ -64,6 +64,10 @@ std::optional<Outcome> Rules::ending(std::span<const uint8_t>, std::span<const H
   return std::nullopt;
 }
 
+std::optional<Outcome> Rules::gaveUp(std::span<const uint8_t>, Seat, std::span<const HeldMove>) const {
+  return std::nullopt;
+}
+
 Match::Match(std::shared_ptr<const Rules> rules, Invitation invitation, MatchId id, PlayerId self, const Seed& seed)
     : rules_(std::move(rules)),
       invitation_(std::move(invitation)),
@@ -472,6 +476,7 @@ void Match::settleFrom(uint64_t from) {
   }
   position_ = std::move(at);
   stopAtEnding();
+  scoreGiveUp();
 }
 
 void Match::stopAtEnding() {
@@ -504,31 +509,55 @@ void Match::stopAtEnding() {
       stop_ = k + 1;
       return;
     }
-    // The step at k is open: the log stops before it, and the rules are handed its moves held, one per seat (the lower
-    // hash), in seat order.
+    // The step at k is open: the log stops before it, and the rules are handed its moves held.
     Position at = positions_[k];
-    std::map<Seat, HeldMove> open;
-    for (const auto& [hash, m] : bucket->second) {
-      if (m.move.previous == log_[k - 1].hash && ofTheTurn(m.move.action) && !open.contains(m.move.seat) &&
-          fits(m, k, at) == Fit::Yes)
-        open.emplace(m.move.seat, HeldMove{m.move.seat, m.move.action, m.move.payload});
-    }
-    std::vector<HeldMove> hands;
-    for (auto& [seat, h] : open)
-      hands.push_back(std::move(h));
+    const std::vector<HeldMove> hands = heldFor(k);
     std::optional<Outcome> scored = rules_->ending(at.state, hands);
     if (!scored) {
       scored = Outcome{Outcome::Kind::Ended, {}};
       for (Seat s : turnAt(at).seats)
-        if (!open.contains(s))
+        if (std::none_of(hands.begin(), hands.end(), [&](const HeldMove& h) { return h.seat == s; }))
           scored->seats.push_back(s);
-      std::sort(scored->seats.begin(), scored->seats.end());
     }
     at.outcome = std::move(scored);
     position_ = std::move(at);
     stop_ = k;
     return;
   }
+}
+
+std::vector<HeldMove> Match::heldFor(uint64_t k) const {
+  // The turn's moves held at k after the log's step before it that fit there, one per seat (the lower hash), in seat
+  // order.
+  std::map<Seat, HeldMove> open;
+  const auto bucket = moves_.find(k);
+  if (bucket == moves_.end() || k == 0 || k > log_.size())
+    return {};
+  for (const auto& [hash, m] : bucket->second) {
+    if (m.move.previous == log_[k - 1].hash && ofTheTurn(m.move.action) && !open.contains(m.move.seat) &&
+        fits(m, k, positions_[k]) == Fit::Yes)
+      open.emplace(m.move.seat, HeldMove{m.move.seat, m.move.action, m.move.payload});
+  }
+  std::vector<HeldMove> out;
+  for (auto& [seat, h] : open)
+    out.push_back(std::move(h));
+  return out;
+}
+
+void Match::scoreGiveUp() {
+  // A give-up that ends the match is scored by the rules (pp-specs PL012), handed what an ending would be: the state
+  // before it and the moves held for the step it stood over.
+  const uint64_t end = length();
+  if (end == 0 || !position_.outcome || position_.outcome->kind != Outcome::Kind::GaveUp)
+    return;
+  const uint64_t k = end - 1;
+  if (log_[k].moves.size() != 1)
+    return;
+  const Held& m = moves_.at(k).at(log_[k].moves.front());
+  if (m.move.action != Action::GiveUp)
+    return;
+  if (auto scored = rules_->gaveUp(positions_[k].state, m.move.seat, heldFor(k)))
+    position_.outcome = std::move(scored);
 }
 
 std::set<Seat> Match::seatsAbove(uint64_t k) const {

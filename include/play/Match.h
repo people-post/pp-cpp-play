@@ -171,6 +171,11 @@ private:
   void settleFrom(uint64_t index);
   // After settling: the lowest standing ending stops the match (its length in `stop_`, its position in `position_`).
   void stopAtEnding();
+  // A give-up that ended the match, scored by the rules (Rules::gaveUp).
+  void scoreGiveUp();
+  // The turn's moves held at `k` after the log's step before it, one per seat (the lower hash), as the rules are
+  // handed them.
+  std::vector<HeldMove> heldFor(uint64_t k) const;
   // The seats with a move in a complete step on any branch above the log's step at `k`.
   std::set<Seat> seatsAbove(uint64_t k) const;
   // The weight of each of `steps`, the complete steps at `index` after `at` (docs/KIT.md § The log): the most changes

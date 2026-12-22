@@ -73,6 +73,10 @@ public:
       o.seats.push_back(m.seat);
     return o;
   }
+  // A give-up scores as an ending does.
+  std::optional<Outcome> gaveUp(std::span<const uint8_t> state, Seat, std::span<const HeldMove> open) const override {
+    return ending(state, open);
+  }
 };
 
 const PlayerId kCarol{"carol"}, kDave{"dave"};
@@ -439,6 +443,26 @@ TEST(Ending, TheRulesAreHandedTheSameMovesOnEveryDeviceOnceTheRecordsAreGivenAga
   for (Match* m : {&x, &y}) {
     EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::Won, {}})) << "the step is played: nothing handed";
     EXPECT_EQ(m->length(), 6u);
+  }
+}
+
+TEST(Ending, AGiveUpIsScoredByTheRulesFromTheMovesHeldForTheStepItStoodOver) {
+  // pp-specs PL012: what giving up does is the rules'. Alice and Bob play the third round, Carol gives up instead of
+  // answering: a game that scores a give-up as an ending is handed Alice's and Bob's moves; one that says nothing ends
+  // the match naming Carol.
+  for (const bool scored : {false, true}) {
+    Seats s(3, scored ? std::shared_ptr<const Rules>(std::make_shared<ScoredRounds>()) : std::make_shared<Rounds>());
+    s.rounds(2);
+    s.round({0, 1});
+    ASSERT_TRUE(s.seat[2].giveUp());
+    s.take(2);
+    s.deliver();
+    for (Match& m : s.seat) {
+      const Outcome expected = scored ? Outcome{Outcome::Kind::Won, {0, 1}} : Outcome{Outcome::Kind::GaveUp, {2}};
+      EXPECT_EQ(m.outcome(), expected);
+      EXPECT_EQ(m.length(), 4u);
+      EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
+    }
   }
 }
 

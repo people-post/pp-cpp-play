@@ -82,6 +82,11 @@ public:
    *  once it arrives. Nothing: the kit's default (Outcome::Kind::Ended). Only a game that scores endings overrides it.
    */
   virtual std::optional<Outcome> ending(std::span<const uint8_t> state, std::span<const HeldMove> open) const;
+  /** What `seat`'s giving up does (pp-specs PL012): `state` before the give-up, and the moves held for the step it
+   *  stood over, as `ending` is handed them. Nothing: the kit's default, the match ends naming the seat
+   *  (Outcome::Kind::GaveUp). */
+  virtual std::optional<Outcome> gaveUp(std::span<const uint8_t> state, Seat seat,
+                                        std::span<const HeldMove> open) const;
 
   /** The moves `seat` may play in `state`, when the game can list them (a hint, a computer player); empty when it
    *  cannot. */

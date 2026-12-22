@@ -181,6 +181,26 @@ TEST(KnownLimit, ASealedChoiceIsNotChangedAfterSeeingTheOtherWithOneDeviceOfThei
   EXPECT_GT(tried, 0);
 }
 
+TEST(KnownLimit, ASealedChoiceIsNotRevealedByASecondDeviceThatHoldsOnlyTheSecondStep) {
+  // For a sealed choice the second device of the other person does not help either: a sealed choice is revealed only
+  // by the device that made it, so Bob's second device, holding only Alice's second step of commitments, waits. What a
+  // second commitment leaves in a sealed exchange is the stall alone, whatever the number of devices.
+  Fork f(std::make_shared<testing::HighCard>());
+  const uint8_t two = 2, three = 3, nine = 9;
+  ASSERT_TRUE(f.a1->commit(std::span(&two, 1)));
+  f.giveOne(*f.b1, f.take(*f.a1, kAlice));
+  ASSERT_TRUE(f.b1->commit(std::span(&three, 1)));
+  const size_t bobsCommit = f.take(*f.b1, kBob);
+  ASSERT_TRUE(f.b1->reveal());
+  f.take(*f.b1, kBob);
+  ASSERT_TRUE(f.a2->commit(std::span(&nine, 1)));
+  const size_t second = f.take(*f.a2, kAlice);
+  f.giveOne(*f.b2, bobsCommit);
+  f.giveOne(*f.b2, second);
+  EXPECT_EQ(f.b2->due(), Due::Nothing) << "it waits for the device that made the choice";
+  EXPECT_FALSE(f.b2->reveal());
+}
+
 TEST(KnownLimit, ASeatWithTwoOpenMovesBeforeAChanceTurnChoosesBetweenTheirOutcomes) {
   // Alice's two devices play different moves at index 1, as a person on two devices can do honestly. Each of Bob's
   // devices answers the chance exchange on the branch it holds; the secrets differ by branch, so nothing is set, but
