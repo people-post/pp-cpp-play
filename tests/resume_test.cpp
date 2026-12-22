@@ -284,7 +284,9 @@ TEST(Resume, ACommitRightAfterResumeBesideOneStillInTheOutboxCanBeRevealedWhiche
     t.resume(t.alice);
     for (const Carried& c : t.alice.carrier->kept(t.alice.match->id())) // records in, nothing sent yet
       (void)t.alice.match->receive(c.from, c.record);
-    ASSERT_TRUE(t.alice.match->commit(std::span(&two, 1)));
+    // PL016 (proposed): the device committed for this step before the restart, so a second commitment is refused (it would
+    // be a double); exchanging first, the product finds it.
+    EXPECT_FALSE(t.alice.match->commit(std::span(&two, 1)));
     t.both();
     ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1)));
     t.both();
@@ -294,7 +296,7 @@ TEST(Resume, ACommitRightAfterResumeBesideOneStillInTheOutboxCanBeRevealedWhiche
     EXPECT_EQ(t.alice.match->state(), t.bob.match->state());
     outcomes.insert({t.alice.match->state()[2], t.alice.match->state()[3]});
   }
-  EXPECT_EQ(outcomes.size(), 2u) << "both commitments stood in some match"; // 7 beats 3 (1, 0); 2 loses (0, 1)
+  EXPECT_EQ(outcomes, (std::set<std::pair<uint8_t, uint8_t>>{{1, 0}})) << "the commitment made before the restart";
 }
 
 TEST(Resume, AStoreThatFailsSendsNothingAndTheNextExchangeSendsTheSame) {
@@ -311,11 +313,10 @@ TEST(Resume, AStoreThatFailsSendsNothingAndTheNextExchangeSendsTheSame) {
   EXPECT_FALSE(t.alice.match->hasOutbox());
 }
 
-TEST(Resume, ASealedChoiceWhoseCommitStandsInTheStepIsKeptAndRevealed) {
-  // Alice's two devices commit different choices in one step of commitments, and Bob commits once (his devices make
-  // the same record): two complete steps, of equal weight, so the one with the lower step hash stands. The device
-  // whose commit is in it keeps its choice through a resume in between, in either order of arrival, and reveals it;
-  // the other device waits for it.
+TEST(Resume, TwoDevicesOfAPersonSealingDifferentChoicesEndTheMatchAsItsGiveUp) {
+  // PL016 (proposed): Alice's two devices commit different choices for one step, honestly, and Bob commits once. Two different
+  // commitments of one seat for one step are a double: the match ends as Alice's give-up, in either order of arrival
+  // and through a resume in between. The cost of the rule to an honest person; a product seals on one device at a time.
   const uint8_t two = 2;
   for (const bool otherFirst : {true, false}) {
     Fork f(std::make_shared<HighCard>());
@@ -324,42 +325,17 @@ TEST(Resume, ASealedChoiceWhoseCommitStandsInTheStepIsKeptAndRevealed) {
     const size_t c1 = f.take(*f.a1, kAlice), c2 = f.take(*f.a2, kAlice);
     ASSERT_TRUE(f.b1->commit(std::span(&kThree, 1)));
     const size_t bob = f.take(*f.b1, kBob);
-    const MoveHash b = moveHashOf(f.sent[bob].second);
-    const MoveHash s1 = stepHashOf(std::vector<MoveHash>{moveHashOf(f.sent[c1].second), b});
-    const MoveHash s2 = stepHashOf(std::vector<MoveHash>{moveHashOf(f.sent[c2].second), b});
-    const bool firstStands = s1 < s2;
-    Match& low = firstStands ? *f.a1 : *f.a2;
-    const uint8_t lowChoice = firstStands ? kSeven : two;
-    const size_t other = firstStands ? c2 : c1;
-
     if (otherFirst)
-      f.giveOne(low, other);
-    f.giveOne(low, bob);
-    // The device restarts from what it keeps now.
-    auto again = Match::resume(f.invitation, low.keep(), f.rules, kAlice, testing::seedOf(kAlice));
+      f.giveOne(*f.a1, c2);
+    f.giveOne(*f.a1, bob);
+    auto again = Match::resume(f.invitation, f.a1->keep(), f.rules, kAlice, testing::seedOf(kAlice));
     ASSERT_TRUE(again);
-    low = std::move(*again);
-    f.give(low, 0);
-    for (Match* m : f.all()) {
-      f.give(*m, 0);
-      f.take(*m, m->self() == 0 ? kAlice : kBob);
-    }
-    // Only the device whose commit stands can reveal for Alice's seat; the other waits for it.
-    EXPECT_EQ((firstStands ? *f.a2 : *f.a1).due(), Due::Nothing);
-    ASSERT_EQ(low.due(), Due::Reveal);
-    ASSERT_TRUE(low.reveal()) << (otherFirst ? "the other commit first" : "Bob's commit first");
-    f.take(low, kAlice);
-    for (Match* m : {&*f.b1, &*f.b2}) {
-      f.give(*m, 0);
-      if (m->due() == Due::Reveal && m->reveal())
-        f.take(*m, kBob);
-    }
+    *f.a1 = std::move(*again);
+    (void)c1;
     for (Match* m : f.all())
       f.give(*m, 0);
-    const Bytes played{10, 10, static_cast<uint8_t>(lowChoice > kThree ? 1 : 0),
-                       static_cast<uint8_t>(lowChoice < kThree ? 1 : 0)};
     for (Match* m : f.all()) {
-      EXPECT_EQ(m->state(), played);
+      EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::GaveUp, {0}}));
       EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m));
     }
   }

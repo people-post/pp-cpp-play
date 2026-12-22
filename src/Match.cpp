@@ -162,7 +162,7 @@ Due Match::due() const {
     return Due::Play;
   const Exchange* ex = position_.exchange ? &*position_.exchange : nullptr;
   if (!ex)
-    return Due::Commit;
+    return t.kind == TurnKind::Chance && !seedIsTheSeats() ? Due::Stuck : Due::Commit;
   if (!ex->commitments.contains(self_) || ex->revealed.contains(self_))
     return Due::Nothing;
   if (revealedOnAnotherStep())
@@ -484,9 +484,11 @@ void Match::stopAtEnding() {
   // docs/KIT.md § Ending a match).
   stop_.reset();
   const size_t players = invitation_.players.size();
-  if (players < 3)
-    return;
-  for (uint64_t k = 1; k <= log_.size(); ++k) {
+  for (uint64_t k = 1; k <= log_.size() + 1; ++k) {
+    if (k >= 2 && stopAtDouble(k - 1))
+      return;
+    if (players < 3 || k > log_.size())
+      continue;
     const auto bucket = moves_.find(k);
     if (bucket == moves_.end())
       continue;
@@ -524,6 +526,65 @@ void Match::stopAtEnding() {
     stop_ = k;
     return;
   }
+}
+
+std::set<Seat> Match::doublers(uint64_t c) const {
+  // Seats with two different commitments at c naming the log's step before it, each fitting there.
+  std::map<Seat, int> commits;
+  const auto bucket = moves_.find(c);
+  if (bucket == moves_.end() || c == 0 || c > log_.size())
+    return {};
+  for (const auto& [hash, m] : bucket->second)
+    if (m.move.action == Action::Commit && m.move.previous == log_[c - 1].hash && fits(m, c, positions_[c]) == Fit::Yes)
+      ++commits[m.move.seat];
+  std::set<Seat> out;
+  for (const auto& [seat, n] : commits)
+    if (n > 1)
+      out.insert(seat);
+  return out;
+}
+
+bool Match::stopAtDouble(uint64_t c) {
+  // pp-specs PL016 (proposed): two different commitments of one seat for one step of commitments count as that seat's
+  // give-up at the reveal index, standing as an ending does.
+  const std::set<Seat> doubled = doublers(c);
+  if (doubled.empty())
+    return false;
+  const Seat seat = *doubled.begin();
+  uint64_t stop;
+  std::vector<HeldMove> hands;
+  if (c == log_.size()) {
+    stop = c; // the step of commitments is open
+    for (HeldMove& h : heldFor(c))
+      if (!doubled.contains(h.seat))
+        hands.push_back(std::move(h));
+  } else {
+    const uint64_t k = c + 1; // the reveal index
+    if (k < log_.size() && seatsAbove(k).size() == invitation_.players.size())
+      return false; // every seat played on: void
+    if (k < log_.size()) {
+      stop = k + 1;
+    } else {
+      stop = k;
+      // The others' reveals held at k, whichever step of commitments they name: their commitments are the same bytes.
+      std::map<Seat, HeldMove> open;
+      if (const auto bucket = moves_.find(k); bucket != moves_.end()) {
+        for (const auto& [hash, m] : bucket->second) {
+          if (m.move.action == Action::Reveal && !doubled.contains(m.move.seat) && !open.contains(m.move.seat) &&
+              fits(m, k, positions_[k]) == Fit::Yes)
+            open.emplace(m.move.seat, HeldMove{m.move.seat, m.move.action, m.move.payload});
+        }
+      }
+      for (auto& [s, h] : open)
+        hands.push_back(std::move(h));
+    }
+  }
+  Position at = positions_[stop];
+  if (!at.outcome)
+    at.outcome = rules_->gaveUp(at.state, seat, hands).value_or(Outcome{Outcome::Kind::GaveUp, {seat}});
+  position_ = std::move(at);
+  stop_ = stop;
+  return true;
 }
 
 std::vector<HeldMove> Match::heldFor(uint64_t k) const {
@@ -912,6 +973,29 @@ Roe<void> Match::commitWith(Bytes choice, std::optional<MoveHash> lost) {
   const TurnKind kind = turnAt(position_).kind;
   if (kind == TurnKind::Chance && !choice.empty())
     return Error("a chance turn takes no choice");
+  if (kind == TurnKind::Chance && !seedIsTheSeats())
+    return Error("this device's seed is not the one its seat started with");
+  // PL016 (proposed): a device commits once for a step of commitments: a second, different one would be a double (its seat's
+  // give-up). A commit kept at this index counts unless it is held after another step.
+  if (kind == TurnKind::Sealed && !lost) {
+    const uint64_t here = log_.size();
+    for (const Sealed& sc : sealed_) {
+      for (const auto& [hash, index] : sc.commits) {
+        if (index != here)
+          continue;
+        const auto bucket = moves_.find(index);
+        const bool elsewhere = bucket != moves_.end() && bucket->second.contains(hash) &&
+                               bucket->second.at(hash).move.previous != previousAt(here);
+        if (!elsewhere)
+          return Error("this device has committed for this step");
+      }
+    }
+  }
+  // PL016 (proposed): nor when its seat's commitment for this step is held from any device (one the person made elsewhere,
+  // or this device's own given back after restoring older kept bytes): only devices that have not heard each other
+  // can double.
+  if (kind == TurnKind::Sealed && movedInOpenStep(self_))
+    return Error("this seat has committed for this step");
   if (choice.size() > limit::kSealedBytes)
     return Error("a sealed choice over the format's limit");
   // A sealed choice is kept by this device until its exchange has ended; chance needs nothing kept. Choices this
@@ -973,6 +1057,28 @@ std::optional<Bytes> Match::revealPayload() const {
     return payload;
   }
   return std::nullopt;
+}
+
+bool Match::seedIsTheSeats() const {
+  // PL016 (proposed): whether this device's seed is the one its seat started the match with: the inviter's start secret, or
+  // the acceptance the start names for this seat. One derivation, so a device on another seed (the account's key
+  // changed) does not commit for chance by itself beside one on the old seed.
+  if (self_ == invitation_.inviter)
+    return startCommitment(ownStartSecret()) == invitation_.start;
+  if (log_.empty())
+    return true;
+  const Move& start = moves_.at(0).at(log_[0].moves.front()).move;
+  size_t at32 = 32;
+  for (Seat s = 0; s < invitation_.players.size(); ++s) {
+    if (s == invitation_.inviter)
+      continue;
+    if (s == self_) {
+      const Acceptance* acc = acceptanceFor(s, digestFrom(std::span(start.payload).subspan(at32, 32)));
+      return acc && acc->secret == acceptanceSecret(seed_, id_, self_);
+    }
+    at32 += 32;
+  }
+  return false;
 }
 
 bool Match::madeTheCommitHere() const {

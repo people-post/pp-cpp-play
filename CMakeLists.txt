@@ -98,6 +98,7 @@ if(PP_PLAY_BUILD_TESTS)
     FetchContent_MakeAvailable(googletest)
   endif()
   add_executable(pp_play_test
+    tests/double_test.cpp
     tests/ending_test.cpp
     tests/exchange_test.cpp
     tests/in_memory_test.cpp
