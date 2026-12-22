@@ -126,8 +126,17 @@ have both of its moves answered without the other person doing anything. Two cas
     up); the match ends in every game. The log stops after c+1 if the moves held complete that step, else after c if
     it is complete, else after c−1. The rules are handed the others' reveals held at c+1, whichever of the steps of
     commitments they name (the others' commitments are the same bytes in both), or the others' commitments when the
-    step at c is open; the moves of every seat that doubled there are left out. An outcome the log already reached
-    there stays.
+    step at c is open; the moves of every seat that doubled there are left out. Where the step at c+1 is complete,
+    nothing is handed and the state already holds every reveal in it, a doubler's included. An outcome the log
+    already reached there stays.
+  - **What it leaves to the rules.** A sealed choice is revealed only by the device that made it, so a doubler's
+    changed choice never reaches a complete step of reveals: the others' devices that revealed are stuck on the first
+    step. A chance secret is revealed by any device, so with a second device of the other person a doubler's chosen
+    roll can complete the step of reveals and be in the state its give-up is scored on
+    (`OnChanceADoublersChosenRollIsInTheStateItsGiveUpIsScoredOn`). Where giving up loses, it loses; a game with
+    chance in play whose `Rules::gaveUp` scores on the points so far must not let the seat that gave up gain from the
+    exchange it doubled in. Stopping before the reveals instead would open the opposite gain (roll honestly, see a
+    bad roll, double, and the roll is gone), so the kit does not choose by where it stops.
   - **When it stands**, as an ending: unless every seat has moved above step c+1. Against an ending at c+1 the double
     is taken; otherwise the lowest index stops the match. Of seats doubling in one step, the lower is named.
   - **What a device does not do.** It makes no second sealed commitment for a step (from the choices it keeps), and

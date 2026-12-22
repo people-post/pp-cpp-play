@@ -4,6 +4,7 @@
 
 #include "fork.h"
 #include "games.h"
+#include "play/Hash.h"
 #include "play/Match.h"
 #include "play/Record.h"
 #include "probe.h"
@@ -12,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <set>
 #include <vector>
@@ -427,6 +429,107 @@ TEST(Double, ADeviceHoldingItsSeatsCommitmentForTheStepDoesNotSeal) {
   f.give(other, 0);
   EXPECT_EQ(other.due(), Due::Nothing);
   EXPECT_FALSE(other.commit(std::span(&five, 1)));
+}
+
+// Two seats roll three times; an even value is a point for seat 0, an odd one for seat 1. A give-up loses, or with
+// `onPoints` is scored on the points so far (the seat ahead wins). state: rounds, points of seat 0, points of seat 1
+class RollPoints final : public Rules {
+public:
+  explicit RollPoints(bool onPoints) : onPoints_(onPoints) {}
+  std::string_view game() const override { return "roll-points"; }
+  uint32_t version() const override { return 1; }
+  size_t maxStateBytes() const override { return 3; }
+  Roe<Bytes> start(size_t players, std::span<const uint8_t>, const Digest&) const override {
+    if (players != 2)
+      return Error("two players");
+    return Bytes{0, 0, 0};
+  }
+  Turn turn(std::span<const uint8_t> s) const override {
+    if (s[0] == 3)
+      return {};
+    return Turn{TurnKind::Chance, {0, 1}};
+  }
+  Roe<Bytes> play(std::span<const uint8_t>, Seat, std::span<const uint8_t>) const override { return Error("none"); }
+  Roe<Bytes> chance(std::span<const uint8_t> s, const Digest& value) const override {
+    Bytes next(s.begin(), s.end());
+    ++next[0];
+    ++next[value[0] % 2 == 0 ? 1 : 2];
+    return next;
+  }
+  std::optional<Outcome> outcome(std::span<const uint8_t> s) const override {
+    if (s[0] != 3)
+      return std::nullopt;
+    return Outcome{Outcome::Kind::Won, {static_cast<Seat>(s[1] > s[2] ? 0 : 1)}};
+  }
+  std::optional<Outcome> gaveUp(std::span<const uint8_t> s, Seat, std::span<const HeldMove>) const override {
+    if (!onPoints_)
+      return std::nullopt;
+    if (s[1] == s[2])
+      return Outcome{Outcome::Kind::Drawn, {}};
+    return Outcome{Outcome::Kind::Won, {static_cast<Seat>(s[1] > s[2] ? 0 : 1)}};
+  }
+
+private:
+  bool onPoints_;
+};
+
+TEST(Double, OnChanceADoublersChosenRollIsInTheStateItsGiveUpIsScoredOn) {
+  // Alice commits, Bob's first device commits and reveals: Alice knows Bob's secret, and makes by hand a second
+  // commitment whose roll is her point. Bob's second device, holding only the second step, reveals there by itself
+  // (chance: any device of his), and so does Alice. That branch has a complete step of reveals, so the log takes it
+  // and the state holds the roll Alice chose; the double then stops the match after it, as her give-up. Where giving
+  // up loses, she loses. Where the rules score a give-up on points, her chosen roll is in the points: the kit leaves
+  // it to the rules' give-up function (pp-specs PL016: a game with chance in play that scores a give-up on points).
+  for (const bool onPoints : {false, true}) {
+    for (uint8_t v = 1; v <= 8; ++v) {
+      Fork f(std::make_shared<RollPoints>(onPoints), v);
+      ASSERT_TRUE(f.a1->commit({}));
+      const size_t first = f.take(*f.a1, kAlice);
+      f.giveOne(*f.b1, first);
+      ASSERT_TRUE(f.b1->commit({}));
+      const size_t bobs = f.take(*f.b1, kBob);
+      ASSERT_TRUE(f.b1->reveal());
+      const size_t bobsReveal = f.take(*f.b1, kBob);
+
+      // Alice's pick, from Bob's revealed secret.
+      Move commit = std::get<Move>(*decode(f.sent[first].second));
+      const Move reveal = std::get<Move>(*decode(f.sent[bobsReveal].second));
+      Digest bob{};
+      std::copy_n(reveal.payload.begin(), 32, bob.begin());
+      const std::array<uint8_t, 8> at{0, 0, 0, 0, 0, 0, 0, static_cast<uint8_t>(commit.index)};
+      const uint8_t seat0 = 0;
+      Digest mine{};
+      for (;; ++mine[0]) {
+        Bytes joined(mine.begin(), mine.end());
+        joined.insert(joined.end(), bob.begin(), bob.end());
+        if (labelledHash(label::kChance, {commit.match.bytes, at, joined})[0] % 2 == 0)
+          break;
+      }
+      const Digest c = labelledHash(label::kCommit, {commit.match.bytes, at, std::span(&seat0, 1), mine, Bytes{}});
+      commit.payload.assign(c.begin(), c.end());
+      const Bytes second = *encode(commit);
+      ASSERT_NE(second, f.sent[first].second);
+      f.sent.emplace_back(kAlice, second);
+      f.giveOne(*f.b2, f.sent.size() - 1);
+      f.giveOne(*f.b2, bobs);
+      ASSERT_EQ(f.b2->due(), Due::Reveal);
+      ASSERT_TRUE(f.b2->reveal());
+      f.take(*f.b2, kBob);
+      Move alices = reveal;
+      alices.seat = 0;
+      alices.previous = stepHashOf(std::vector<MoveHash>{moveHashOf(second), moveHashOf(f.sent[bobs].second)});
+      alices.payload.assign(mine.begin(), mine.end());
+      f.sent.emplace_back(kAlice, *encode(alices));
+
+      const Outcome expected = onPoints ? Outcome{Outcome::Kind::Won, {0}} : Outcome{Outcome::Kind::GaveUp, {0}};
+      for (Match* m : f.all()) {
+        f.give(*m, 0);
+        EXPECT_EQ(m->length(), 3u) << "stopped after the step of reveals on Alice's branch";
+        EXPECT_EQ(m->state(), (Bytes{1, 1, 0})) << "the roll Alice chose";
+        EXPECT_EQ(m->outcome(), expected) << (onPoints ? "on points" : "giving up loses");
+      }
+    }
+  }
 }
 
 TEST(Double, ADeviceOnAnotherSeedDoesNotCommitForChanceByItself) {
