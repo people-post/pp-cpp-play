@@ -52,25 +52,25 @@ struct Invitation {
   std::string game;
   uint32_t rules = 0;
   Bytes options;
-  std::vector<PlayerId> players;  // in seat order
+  std::vector<PlayerId> players; // in seat order
   Seat inviter = 0;
-  Digest start{};  // SHA-256("pp-play-start-v1" ‖ the inviter's start secret)
+  Digest start{}; // SHA-256("pp-play-start-v1" ‖ the inviter's start secret)
   bool operator==(const Invitation&) const = default;
 };
 
 struct Acceptance {
   MatchId match;
   Seat seat = 0;
-  Digest secret{};  // the accepter's start secret, in the clear
+  Digest secret{}; // the accepter's start secret, in the clear
   bool operator==(const Acceptance&) const = default;
 };
 
 struct Move {
   MatchId match;
   uint64_t index = 0;
-  MoveHash previous;  // the move at index - 1; at index 0, the match's id
+  MoveHash previous; // the move at index - 1; at index 0, the match's id
   Seat seat = 0;
-  StateHash state;  // the state the move is made in
+  StateHash state; // the state the move is made in
   Action action = Action::Play;
   Bytes payload;
   bool operator==(const Move&) const = default;
@@ -80,11 +80,11 @@ using Record = std::variant<Invitation, Acceptance, Move>;
 
 /** Why bytes are not a record, or a record has no bytes. */
 enum class RecordFault : int32_t {
-  TooLarge = 1,      // over the record limit
-  Malformed = 2,     // cut short, trailing bytes, a value the encoding does not allow
+  TooLarge = 1,  // over the record limit
+  Malformed = 2, // cut short, trailing bytes, a value the encoding does not allow
   UnknownVersion = 3,
   UnknownKind = 4,
-  OutOfLimits = 5,   // a field outside the format's limits
+  OutOfLimits = 5, // a field outside the format's limits
 };
 
 /** The record's bytes, or an error (code: a RecordFault) when a field is outside the format's limits. */
@@ -97,6 +97,8 @@ Roe<Record> decode(std::span<const uint8_t> bytes);
 MatchId matchIdOf(std::span<const uint8_t> invitation);
 /** A move's hash from its bytes as they travelled. */
 MoveHash moveHashOf(std::span<const uint8_t> move);
+/** An acceptance's hash from its bytes as they travelled: the move at index 0 names the acceptances it answers by it. */
+Digest acceptanceHashOf(std::span<const uint8_t> acceptance);
 /** The inviter's start commitment for a secret. */
 Digest startCommitment(const Digest& secret);
 

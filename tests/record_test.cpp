@@ -27,7 +27,8 @@ Digest digestFromHex(const std::string& hex) {
 
 Digest counting() {
   Digest d{};
-  for (size_t i = 0; i < d.size(); ++i) d[i] = static_cast<uint8_t>(i);
+  for (size_t i = 0; i < d.size(); ++i)
+    d[i] = static_cast<uint8_t>(i);
   return d;
 }
 
@@ -63,24 +64,28 @@ TEST(Record, AnAcceptancesBytes) {
   const auto bytes = encode(acc);
   ASSERT_TRUE(bytes);
   // version 1, kind 2, the match, seat 1, the secret.
-  EXPECT_EQ(*bytes, fromHex(std::string("0102") + kMatchIdHex + "01" + "abababababababababababababababababababababababababababababababab"));
+  EXPECT_EQ(*bytes, fromHex(std::string("0102") + kMatchIdHex + "01" +
+                            "abababababababababababababababababababababababababababababababab"));
+  EXPECT_EQ(acceptanceHashOf(*bytes),
+            digestFromHex("85d6fe836caf2736ee68a99ca369438a9f2427eb50c9973aba07ea993b188581"));
 }
 
 TEST(Record, AMovesBytesAndItsHash) {
   Move move;
   move.match.bytes = digestFromHex(kMatchIdHex);
   move.index = 0;
-  move.previous.bytes = digestFromHex(kMatchIdHex);  // at index 0, the match's id
+  move.previous.bytes = digestFromHex(kMatchIdHex); // at index 0, the match's id
   move.seat = 0;
   move.action = Action::Reveal;
   const Digest secret = counting();
   move.payload.assign(secret.begin(), secret.end());
   const auto bytes = encode(move);
   ASSERT_TRUE(bytes);
-  EXPECT_EQ(*bytes, fromHex(std::string("0103") + kMatchIdHex + "0000000000000000" + kMatchIdHex + "00" +
-                            std::string(64, '0') + "03" + "0000000000000020" +
-                            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
-  EXPECT_EQ(moveHashOf(*bytes).bytes, digestFromHex("d0fee315f563f5ec24275e11f20acfed00733ba850b737c1b792fd57d7795c05"));
+  EXPECT_EQ(*bytes,
+            fromHex(std::string("0103") + kMatchIdHex + "0000000000000000" + kMatchIdHex + "00" + std::string(64, '0') +
+                    "03" + "0000000000000020" + "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+  EXPECT_EQ(moveHashOf(*bytes).bytes,
+            digestFromHex("d0fee315f563f5ec24275e11f20acfed00733ba850b737c1b792fd57d7795c05"));
 }
 
 TEST(Record, WhatIsEncodedDecodesTheSame) {
@@ -139,7 +144,7 @@ TEST(Record, ValuesOutsideTheLimitsAreNeitherEncodedNorDecoded) {
     return !r && r.error().code == static_cast<int32_t>(RecordFault::OutOfLimits);
   };
   Invitation inv = anInvitation();
-  inv.game = "Four";  // capitals
+  inv.game = "Four"; // capitals
   EXPECT_TRUE(refused(inv));
   inv = anInvitation();
   inv.game = std::string(limit::kGameBytes + 1, 'a');
@@ -165,10 +170,10 @@ TEST(Record, ValuesOutsideTheLimitsAreNeitherEncodedNorDecoded) {
 
   Move move;
   move.action = Action::Commit;
-  move.payload.assign(31, 0);  // a commitment is 32 bytes
+  move.payload.assign(31, 0); // a commitment is 32 bytes
   EXPECT_FALSE(encode(move));
   move.action = Action::GiveUp;
-  move.payload = {1};  // empty
+  move.payload = {1}; // empty
   EXPECT_FALSE(encode(move));
   move.action = Action::Play;
   move.payload.assign(limit::kPayloadBytes + 1, 0);
@@ -177,11 +182,11 @@ TEST(Record, ValuesOutsideTheLimitsAreNeitherEncodedNorDecoded) {
   // The decoder refuses the same: a move with an action no version-1 record has.
   Move good;
   Bytes bytes = *encode(good);
-  bytes[2 + 32 + 8 + 32 + 1 + 32] = 7;  // the action
+  bytes[2 + 32 + 8 + 32 + 1 + 32] = 7; // the action
   EXPECT_EQ(faultOf(bytes), static_cast<int32_t>(RecordFault::OutOfLimits));
   // And an invitation whose inviter is not one of its seats.
   Bytes invBytes = *encode(anInvitation());
-  invBytes[invBytes.size() - 33] = 2;  // the inviter, before the 32-byte commitment
+  invBytes[invBytes.size() - 33] = 2; // the inviter, before the 32-byte commitment
   EXPECT_EQ(faultOf(invBytes), static_cast<int32_t>(RecordFault::OutOfLimits));
 }
 

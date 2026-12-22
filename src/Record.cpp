@@ -12,15 +12,16 @@ namespace {
 
 enum class Kind : uint8_t { Invitation = 1, Acceptance = 2, Move = 3 };
 
-Error fault(RecordFault f, std::string message) { return Error(static_cast<int32_t>(f), std::move(message)); }
+Error fault(RecordFault f, std::string message) {
+  return Error(static_cast<int32_t>(f), std::move(message));
+}
 
 bool validGame(const std::string& game) {
   if (game.empty() || game.size() > limit::kGameBytes) {
     return false;
   }
-  return std::all_of(game.begin(), game.end(), [](char c) {
-    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
-  });
+  return std::all_of(game.begin(), game.end(),
+                     [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; });
 }
 
 bool validPlayers(const std::vector<PlayerId>& players) {
@@ -36,7 +37,9 @@ bool validPlayers(const std::vector<PlayerId>& players) {
   return true;
 }
 
-bool validAction(uint8_t a) { return a >= static_cast<uint8_t>(Action::Play) && a <= static_cast<uint8_t>(Action::AcceptDraw); }
+bool validAction(uint8_t a) {
+  return a >= static_cast<uint8_t>(Action::Play) && a <= static_cast<uint8_t>(Action::AcceptDraw);
+}
 
 /** A move's payload as its action needs it (docs/FORMAT.md § Move). */
 bool validPayload(Action action, const Bytes& payload) {
@@ -61,19 +64,25 @@ bool validPayload(Action action, const Bytes& payload) {
 /** Why a record is not one the format allows, or nothing. */
 std::optional<std::string> outOfLimits(const Record& record) {
   if (const auto* inv = std::get_if<Invitation>(&record)) {
-    if (!validGame(inv->game)) return "game id";
-    if (inv->rules == 0) return "rules version";
-    if (inv->options.size() > limit::kOptionsBytes) return "options";
-    if (!validPlayers(inv->players)) return "players";
-    if (inv->inviter >= inv->players.size()) return "inviter seat";
+    if (!validGame(inv->game))
+      return "game id";
+    if (inv->rules == 0)
+      return "rules version";
+    if (inv->options.size() > limit::kOptionsBytes)
+      return "options";
+    if (!validPlayers(inv->players))
+      return "players";
+    if (inv->inviter >= inv->players.size())
+      return "inviter seat";
     return std::nullopt;
   }
   if (const auto* acc = std::get_if<Acceptance>(&record)) {
-    (void)acc;  // a seat is checked against its match, which the bytes alone do not name
+    (void)acc; // a seat is checked against its match, which the bytes alone do not name
     return std::nullopt;
   }
   const auto& move = std::get<Move>(record);
-  if (!validPayload(move.action, move.payload)) return "payload";
+  if (!validPayload(move.action, move.payload))
+    return "payload";
   return std::nullopt;
 }
 
@@ -87,7 +96,7 @@ Roe<Bytes> encode(const Record& record) {
   OutputArchive ar(os);
   ar & kFormatVersion;
   if (const auto* inv = std::get_if<Invitation>(&record)) {
-    ar & static_cast<uint8_t>(Kind::Invitation);
+    ar& static_cast<uint8_t>(Kind::Invitation);
     ar & inv->game;
     ar & inv->rules;
     ar & inv->options;
@@ -99,19 +108,19 @@ Roe<Bytes> encode(const Record& record) {
     ar & inv->inviter;
     ar & inv->start;
   } else if (const auto* acc = std::get_if<Acceptance>(&record)) {
-    ar & static_cast<uint8_t>(Kind::Acceptance);
+    ar& static_cast<uint8_t>(Kind::Acceptance);
     ar & acc->match.bytes;
     ar & acc->seat;
     ar & acc->secret;
   } else {
     const auto& move = std::get<Move>(record);
-    ar & static_cast<uint8_t>(Kind::Move);
+    ar& static_cast<uint8_t>(Kind::Move);
     ar & move.match.bytes;
     ar & move.index;
     ar & move.previous.bytes;
     ar & move.seat;
     ar & move.state.bytes;
-    ar & static_cast<uint8_t>(move.action);
+    ar& static_cast<uint8_t>(move.action);
     ar & move.payload;
   }
   const std::string s = os.str();
@@ -196,6 +205,10 @@ MatchId matchIdOf(std::span<const uint8_t> invitation) {
 
 MoveHash moveHashOf(std::span<const uint8_t> move) {
   return MoveHash{labelledHash(label::kMove, {move})};
+}
+
+Digest acceptanceHashOf(std::span<const uint8_t> acceptance) {
+  return labelledHash(label::kAccept, {acceptance});
 }
 
 Digest startCommitment(const Digest& secret) {

@@ -39,22 +39,26 @@ Any other version or kind is refused.
 | `rules` | `u32` | the rules version, 1 or more |
 | `options` | byte string | the game's options, up to 256 bytes (the game's own encoding; empty for none) |
 | `players` | list of byte strings | 2 to 8 players in seat order, each the carrier's id for a person (1 to 128 bytes), all different |
-| `inviter` | `u8` | the inviter's seat |
+| `inviter` | `u8` | the inviter's seat, below the number of players |
 | `start` | 32 bytes | the inviter's commitment for who starts: `SHA-256("pp-play-start-v1" ‖ secret)` |
 
 **The match's id** is `SHA-256("pp-play-match-v1" ‖ invitation)`, over the invitation record as it travels. The
-inviter's secret is 32 random bytes, so two invitations never share an id.
+inviter's secret is 32 random bytes, so two invitations never share an id. The carrier must say the invitation comes
+from the inviter's person.
 
 ### Acceptance (`kind` 2)
 
 | Field | Type | |
 |-------|------|---|
 | `match` | 32 bytes | the match's id |
-| `seat` | `u8` | the accepting seat (not the inviter's) |
+| `seat` | `u8` | the accepting seat: below the number of players, not the inviter's |
 | `secret` | 32 bytes | the accepter's start secret, 32 random bytes, in the clear |
 
-The carrier must say the acceptance comes from that seat's person. The match starts once every seat but the
-inviter's has accepted. An acceptance is not withdrawn.
+The carrier must say the acceptance comes from that seat's person. An acceptance is not withdrawn.
+
+**An acceptance's hash** is `SHA-256("pp-play-accept-v1" ‖ acceptance)`, over the acceptance record as it travels.
+The acceptances that count are the ones the move at index 0 names (below): until it is made, the inviter holding two
+from one seat names the one with the lower hash; after it, another acceptance from that seat is refused.
 
 ### Move (`kind` 3)
 
@@ -63,7 +67,7 @@ inviter's has accepted. An acceptance is not withdrawn.
 | `match` | 32 bytes | the match's id |
 | `index` | `u64` | its place in the log, from 0 |
 | `previous` | 32 bytes | the hash of the move at `index − 1`; at index 0, the match's id |
-| `seat` | `u8` | the seat that makes it |
+| `seat` | `u8` | the seat that makes it, below the number of players |
 | `state` | 32 bytes | the hash of the state it is made in (below) |
 | `action` | `u8` | `1` play, `2` commit, `3` reveal, `4` give up, `5` offer a draw, `6` accept a draw |
 | `payload` | byte string | by action, below; up to 1024 bytes |
@@ -77,24 +81,29 @@ inviter's has accepted. An acceptance is not withdrawn.
 
 **A move's hash** is `SHA-256("pp-play-move-v1" ‖ move)`, over the move record as it travels.
 
-The move at index 0 is the inviter's reveal of its start secret (payload: the secret, nothing more), checked against
-the invitation's `start`.
+**The move at index 0** is the inviter's start, made once every other seat has accepted: action reveal, and its payload
+is the inviter's start secret, then the hashes of the acceptances it answers, one per other seat, in seat order
+(32 bytes each). It fits only if the secret matches the invitation's `start` and each hash is that of an acceptance
+of that seat received with that seat's person as its sender. So the chain fixes which acceptances count.
 
 ## Values made from secrets
 
 | Value | |
 |-------|---|
-| who starts | `SHA-256("pp-play-chance-v1" ‖ s₀ ‖ s₁ ‖ …)`: every seat's start secret, in seat order (the inviter's from its reveal, the others' from their acceptances); the game's first state is made from it |
-| a commitment | `SHA-256("pp-play-commit-v1" ‖ match ‖ u8 seat ‖ secret ‖ sealed payload)` |
-| chance in a match | `SHA-256("pp-play-chance-v1" ‖ s₀ ‖ s₁ ‖ …)`: the revealed secrets of the seats in that exchange, in seat order |
+| who starts | `SHA-256("pp-play-chance-v1" ‖ match ‖ u64 0 ‖ s₀ ‖ s₁ ‖ …)`: every seat's start secret, in seat order (the inviter's from index 0, the others' from the acceptances index 0 names); the game's first state is made from it |
+| a commitment | `SHA-256("pp-play-commit-v1" ‖ match ‖ u64 exchange ‖ u8 seat ‖ secret ‖ sealed payload)`, where `exchange` is the index of the exchange's first move |
+| chance in a match | `SHA-256("pp-play-chance-v1" ‖ match ‖ u64 exchange ‖ s₀ ‖ s₁ ‖ …)`: the revealed secrets of the seats in that exchange, in seat order |
 
+Every value names its match and the place in the log where its exchange began, so no value can stand for another.
 Every secret is 32 random bytes, which the kit takes from the random source a product gives it; the kit draws none of
 its own.
 
 ## The state hash
 
 `SHA-256("pp-play-state-v1" ‖ u64 index ‖ the game's state encoding)`: the state after the moves before `index`,
-as the game encodes it (one encoding, with its own limit; a state never travels, it is only hashed). A move whose
+as the game encodes it (one encoding, with its own limit; a state never travels, it is only hashed). Before index 0
+there is no game state yet (the first state is made from who starts, which index 0 completes): the state at index 0
+is no bytes, so its hash is `SHA-256("pp-play-state-v1" ‖ u64 0)`. A move whose
 `state` differs from the receiver's own is the players being out of step, which is reported, not a bad move.
 
 ## Limits
@@ -105,6 +114,7 @@ as the game encodes it (one encoding, with its own limit; a state never travels,
 | `game` | 1 to 64 bytes, `a-z 0-9 -` |
 | `options` | 256 bytes |
 | `players` | 2 to 8; each id 1 to 128 bytes, all different |
+| `inviter`, `seat` | below the number of players (a move's and an acceptance's, against their match) |
 | a move's `payload` | 1024 bytes |
 | a reveal's sealed payload | 992 bytes |
 | `rules` | 1 or more |

@@ -19,7 +19,9 @@ std::string hex(const Digest& d) {
   return s;
 }
 
-std::span<const uint8_t> bytesOf(std::string_view s) { return {reinterpret_cast<const uint8_t*>(s.data()), s.size()}; }
+std::span<const uint8_t> bytesOf(std::string_view s) {
+  return {reinterpret_cast<const uint8_t*>(s.data()), s.size()};
+}
 
 TEST(Hash, ALabelledHashIsTheSha256OfTheLabelThenTheParts) {
   // SHA-256("pp-play-state-v1" "abc"), computed outside the kit.
