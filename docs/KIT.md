@@ -118,23 +118,39 @@ Two things, each in its own place:
 - **What this device must keep to go on** (`Match::keep`): bytes the product stores beside the match, on this device
   only. They hold what no record carries:
   - the inviter's start secret, until index 0 is on the log;
-  - each commitment this device made and has not revealed yet: the exchange, the secret and the choice;
-  - the hashes of this device's own moves, and of those already made again after losing their index (so a restarted
-    device makes a lost move again exactly as it would have);
+  - each commitment this device made whose exchange has not ended on the log: the exchange, the secret and the choice;
+  - the hashes of this device's own moves at the log's latest index, and of those already made again after losing it
+    (so a restarted device makes a lost move again exactly as it would have; an own move at an earlier index can no
+    longer be made again, so it is not kept);
   - the outbox: records made but not yet handed to the carrier.
+
+  So they stay small whatever the match's length: a secret per open exchange, a few hashes, and the outbox.
 
   They are as private as the secrets in them: the product keeps them like a key, and never sends them.
 
 **Restarting.** `Match::resume(invitation, kept, rules, self)` opens the match again from the invitation and the kept
-bytes; the carrier's records then come in as on any device (`exchange`), and the match settles to where it was. A
-match's kept bytes change whenever this device makes a move or starts the match, so a product stores them **before**
-handing the outbox to the carrier: `keep()`, store, then `exchange()`. A device that dies after storing and before
-sending sends the same records again when it resumes (the carrier gives them more than once anyway); a device that
-dies before storing has made no move anyone saw.
+bytes; the carrier's records then come in as on any device (`exchange`), and the match settles to where it was.
+
+**Nothing leaves the outbox before the kept bytes that describe it are stored.** A match makes moves of its own
+while it receives (the start at index 0, a move made again, a commitment made again for a later exchange), so the
+product cannot store "before each move" itself. `exchange(match, carrier, store)` takes the product's store, a
+function given the kept bytes, and calls it before every round that sends anything; a product that takes the outbox
+itself (`takeOutbox`) follows the same rule: `keep()`, store, then send. Then, for every move whoever's call made
+it: a device that dies after storing and before sending sends the same records again when it resumes (the carrier
+gives them more than once anyway); a device that dies before storing has made no move anyone saw.
+
+**A secret is dropped only when its exchange has ended on the log.** A commitment made again that does not fit where
+the match now is (on resume, or after the log moved on) keeps its secret: the match may still need it.
+
+**An older copy of the kept bytes** (a product restoring a backup) still opens the match, which rebuilds from the
+records as on any device. What the copy lacks is lost and nothing else: a secret committed after it is gone, and that
+seat can then only give up; an own move made after it is no longer known as this device's, so it is not made again
+if it loses its index. The match never makes a different move at an index another seat has built on.
 
 **The kept bytes** are this device's own, not the format's: they never travel, and no other device reads them. They
 start with a version byte (`1`), use the same binary profile as the records (FORMAT.md), and are refused whole when
-they do not decode, name another match, or exceed the limits a match holds (FORMAT.md § Limits). Decoding them is a
+they do not decode, name another match, or exceed their limits: 64 commitments, 64 move hashes, and an outbox of
+64 records. Decoding them is a
 decoder of stored bytes, so it has a fuzz target.
 
 **Only the device that committed can reveal.** A person's other device rebuilds the match from the records, but not
