@@ -54,10 +54,12 @@ Seat everyoneAgrees(Fork& f) {
   return w;
 }
 
-TEST(KnownLimit, ASeatCommittingFirstSetsTheOutcomeWithASecondCommitment) {
-  // Alice commits, a device of Bob's answers and reveals: Alice knows Bob's secret, which is the same on every branch
-  // inside the exchange (PL010). She commits again at the same index with a secret she picked, a second device of
-  // Bob's that has not held her first commitment answers it, and her reveal there outweighs the first branch.
+TEST(KnownLimit, ASecondCommitmentSetsTheOutcome) {
+  // Alice and a device of Bob's commit in the step of commitments; Bob's device reveals: Alice knows Bob's secret,
+  // which is the same on every branch built on the step before (PL010). She commits again at the same index with a
+  // secret she picked. Bob's one commitment makes a second complete step with it, so nothing more is asked of Bob but
+  // a reveal, which a second device of his that holds only that step makes by itself. Alice reveals there and not on
+  // the first: only that branch has a complete step of reveals, so it stands.
   std::set<Seat> winners;
   for (uint8_t v = 1; v <= 12; ++v) {
     Fork f(std::make_shared<PlayThenRoll>());
@@ -65,7 +67,7 @@ TEST(KnownLimit, ASeatCommittingFirstSetsTheOutcomeWithASecondCommitment) {
     ASSERT_TRUE(f.a1->commit({}));
     f.giveOne(*f.b1, f.take(*f.a1, kAlice));
     ASSERT_TRUE(f.b1->commit({}));
-    f.take(*f.b1, kBob);
+    const size_t bobsCommit = f.take(*f.b1, kBob);
     ASSERT_EQ(f.b1->due(), Due::Reveal);
     ASSERT_TRUE(f.b1->reveal());
     const size_t revealed1 = f.take(*f.b1, kBob);
@@ -75,61 +77,108 @@ TEST(KnownLimit, ASeatCommittingFirstSetsTheOutcomeWithASecondCommitment) {
       f.giveOne(x, i);
     ASSERT_TRUE(x.commit({}));
     const size_t second = f.take(x, kAlice);
-    f.giveOne(*f.b2, second);
-    ASSERT_TRUE(f.b2->commit({}));
-    const size_t bobsCommit = f.take(*f.b2, kBob);
-    ASSERT_EQ(f.b2->due(), Due::Reveal);
-    ASSERT_TRUE(f.b2->reveal());
-    const size_t revealed2 = f.take(*f.b2, kBob);
-    EXPECT_EQ(moveOf(f.sent[revealed1].second).payload, moveOf(f.sent[revealed2].second).payload)
-        << "Bob's secret is the one Alice already saw";
     f.giveOne(x, bobsCommit);
-    f.giveOne(x, revealed2);
-    ASSERT_TRUE(x.reveal());
-    f.take(x, kAlice);
-
-    winners.insert(everyoneAgrees(f));
-    EXPECT_EQ(MatchProbe::logAt(*f.b1, 2), moveHashOf(f.sent[second].second)) << "the second commitment stands";
-  }
-  EXPECT_EQ(winners.size(), 2u) << "the secret Alice picks decides who wins";
-}
-
-TEST(KnownLimit, ASeatCommittingSecondSetsTheOutcomeWithASecondCommitment) {
-  // Bob commits first; his commitment is before the fork and binds his secret, so no input to a secret could make it
-  // differ between Alice's two commitments. She learns it from his reveal on her first branch and sets the outcome.
-  std::set<Seat> winners;
-  for (uint8_t v = 1; v <= 12; ++v) {
-    Fork f(std::make_shared<PlayThenRoll>());
-    playThree(f);
-    ASSERT_TRUE(f.b1->commit({}));
-    const size_t bobsCommit = f.take(*f.b1, kBob);
-    f.give(*f.a1, bobsCommit);
-    f.give(*f.b2, bobsCommit);
-    ASSERT_TRUE(f.a1->commit({}));
-    f.giveOne(*f.b1, f.take(*f.a1, kAlice));
-    ASSERT_EQ(f.b1->due(), Due::Reveal);
-    ASSERT_TRUE(f.b1->reveal());
-    const size_t revealed1 = f.take(*f.b1, kBob);
-
-    Match x = std::move(*Match::open(f.invitation, kAlice, f.rules, kAlice, seedOf(kAlice, v)));
-    for (size_t i = 0; i <= bobsCommit; ++i)
-      f.giveOne(x, i);
-    ASSERT_TRUE(x.commit({}));
-    const size_t second = f.take(x, kAlice);
+    f.giveOne(*f.b2, bobsCommit);
     f.giveOne(*f.b2, second); // b2 has not held Alice's first commitment
     ASSERT_EQ(f.b2->due(), Due::Reveal);
     ASSERT_TRUE(f.b2->reveal());
     const size_t revealed2 = f.take(*f.b2, kBob);
     EXPECT_EQ(moveOf(f.sent[revealed1].second).payload, moveOf(f.sent[revealed2].second).payload)
-        << "Bob's secret is the same on both branches";
+        << "Bob's secret is the one Alice already saw";
     f.giveOne(x, revealed2);
     ASSERT_TRUE(x.reveal());
     f.take(x, kAlice);
 
     winners.insert(everyoneAgrees(f));
-    EXPECT_EQ(MatchProbe::logAt(*f.b1, 3), moveHashOf(f.sent[second].second)) << "the second commitment stands";
+    const std::vector<MoveHash> step = {moveHashOf(f.sent[second].second), moveHashOf(f.sent[bobsCommit].second)};
+    EXPECT_EQ(MatchProbe::logAt(*f.b1, 2), stepHashOf(step)) << "the step with the second commitment stands";
   }
   EXPECT_EQ(winners.size(), 2u) << "the secret Alice picks decides who wins";
+}
+
+// After the device's restart from what it kept, with every record given again.
+Match restarted(Fork& f, const Match& m, const PlayerId& person) {
+  Match r = std::move(*Match::resume(f.invitation, m.keep(), f.rules, person, seedOf(person)));
+  for (size_t k = 0; k < f.sent.size(); ++k)
+    f.giveOne(r, k);
+  return r;
+}
+
+TEST(KnownLimit, ADeviceThatRevealedDoesNotRevealAgainOnASecondCommitment) {
+  // As above, but Alice's second step of commitments has the lower hash, and it reaches the device of Bob's that
+  // revealed on the first. A step that is not complete adds no weight, so the log goes over to the lower; the device
+  // reveals in an exchange only on the step of commitments it first revealed on, so it is stuck there, after a
+  // restart too. Before that rule one device of Bob's was enough to set the outcome.
+  int tried = 0;
+  for (uint8_t v = 1; v <= 48 && tried < 2; ++v) {
+    Fork f(std::make_shared<PlayThenRoll>());
+    const size_t played = playThree(f);
+    ASSERT_TRUE(f.a1->commit({}));
+    const size_t first = f.take(*f.a1, kAlice);
+    f.giveOne(*f.b1, first);
+    ASSERT_TRUE(f.b1->commit({}));
+    const size_t bobsCommit = f.take(*f.b1, kBob);
+    ASSERT_TRUE(f.b1->reveal());
+    f.take(*f.b1, kBob);
+
+    Match x = std::move(*Match::open(f.invitation, kAlice, f.rules, kAlice, seedOf(kAlice, v)));
+    for (size_t i = 0; i <= played; ++i)
+      f.giveOne(x, i);
+    ASSERT_TRUE(x.commit({}));
+    const size_t second = f.take(x, kAlice);
+    const MoveHash bob = moveHashOf(f.sent[bobsCommit].second);
+    const std::vector<MoveHash> one = {moveHashOf(f.sent[first].second), bob};
+    const std::vector<MoveHash> two = {moveHashOf(f.sent[second].second), bob};
+    if (!(stepHashOf(two) < stepHashOf(one)))
+      continue;
+    ++tried;
+    f.giveOne(*f.b1, second);
+    EXPECT_EQ(MatchProbe::logAt(*f.b1, 2), stepHashOf(two)) << "the log goes over to the lower step";
+    EXPECT_EQ(f.b1->due(), Due::Stuck);
+    EXPECT_FALSE(f.b1->reveal());
+    const Match r = restarted(f, *f.b1, kBob);
+    EXPECT_EQ(MatchProbe::logAt(r, 2), stepHashOf(two));
+    EXPECT_EQ(r.due(), Due::Stuck) << "after a restart";
+  }
+  EXPECT_EQ(tried, 2);
+}
+
+TEST(KnownLimit, ASealedChoiceIsNotChangedAfterSeeingTheOtherWithOneDeviceOfTheirs) {
+  // The same in a sealed exchange: Alice chooses 2, Bob 3, and Bob's device reveals. Alice commits again at the same
+  // index on another device, choosing higher, with a step of commitments of the lower hash. Bob's device goes over to
+  // it and is stuck: it does not reveal its choice there, and Alice does not win the round she had lost.
+  int tried = 0;
+  for (uint8_t n = 1; n <= 64 && tried == 0; ++n) {
+    const uint8_t c = 4 + n % 6;
+    Fork f(std::make_shared<testing::HighCard>(), n);
+    const uint8_t two = 2, three = 3;
+    ASSERT_TRUE(f.a1->commit(std::span(&two, 1)));
+    const size_t first = f.take(*f.a1, kAlice);
+    f.giveOne(*f.b1, first);
+    ASSERT_TRUE(f.b1->commit(std::span(&three, 1)));
+    const size_t bobsCommit = f.take(*f.b1, kBob);
+    ASSERT_EQ(f.b1->due(), Due::Reveal);
+    ASSERT_TRUE(f.b1->reveal());
+    f.take(*f.b1, kBob);
+
+    ASSERT_TRUE(f.a2->commit(std::span(&c, 1)));
+    const size_t second = f.take(*f.a2, kAlice);
+    const MoveHash bob = moveHashOf(f.sent[bobsCommit].second);
+    const std::vector<MoveHash> one = {moveHashOf(f.sent[first].second), bob};
+    const std::vector<MoveHash> other = {moveHashOf(f.sent[second].second), bob};
+    if (!(stepHashOf(other) < stepHashOf(one)))
+      continue;
+    ++tried;
+    f.giveOne(*f.b1, second);
+    EXPECT_EQ(f.b1->due(), Due::Stuck);
+    EXPECT_FALSE(f.b1->reveal());
+    EXPECT_EQ(restarted(f, *f.b1, kBob).due(), Due::Stuck) << "after a restart";
+    for (Match* m : f.all())
+      f.give(*m, 0);
+    for (Match* m : f.all())
+      EXPECT_EQ(m->state(), (Bytes{10, 10, 0, 0})) << "no round is played";
+  }
+  EXPECT_GT(tried, 0);
 }
 
 TEST(KnownLimit, ASeatWithTwoOpenMovesBeforeAChanceTurnChoosesBetweenTheirOutcomes) {

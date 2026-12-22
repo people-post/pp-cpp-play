@@ -209,6 +209,15 @@ MoveHash moveHashOf(std::span<const uint8_t> move) {
   return MoveHash{labelledHash(label::kMove, {move})};
 }
 
+MoveHash stepHashOf(std::span<const MoveHash> moves) {
+  if (moves.size() == 1)
+    return moves.front();
+  Bytes joined;
+  for (const MoveHash& m : moves)
+    joined.insert(joined.end(), m.bytes.begin(), m.bytes.end());
+  return MoveHash{labelledHash(label::kStep, {joined})};
+}
+
 Digest acceptanceHashOf(std::span<const uint8_t> acceptance) {
   return labelledHash(label::kAccept, {acceptance});
 }

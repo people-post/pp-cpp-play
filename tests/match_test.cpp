@@ -592,20 +592,72 @@ TEST(Match, WhenTheOtherSeatBuildsOnBothItsTwoMovesAreAForkOfItsOwn) {
   EXPECT_EQ(reversed.state(), m.state());
 }
 
-TEST(Match, AMatchOfMoreThanTwoPlayersIsRefused) {
-  // The fork rule is decided for two seats only (pp-specs PL011); the format still carries a list of players.
-  auto rules = std::make_shared<testing::HighRoll>();
+// Every seat rolls at once; the value says who wins. state: the number of seats, then 0 or 1 + the winner.
+class RollAll final : public Rules {
+public:
+  std::string_view game() const override { return "roll-all"; }
+  uint32_t version() const override { return 1; }
+  size_t maxStateBytes() const override { return 2; }
+  Roe<Bytes> start(size_t players, std::span<const uint8_t>, const Digest&) const override {
+    return Bytes{static_cast<uint8_t>(players), 0};
+  }
+  Turn turn(std::span<const uint8_t> s) const override {
+    if (s[1] != 0)
+      return {};
+    Turn t{TurnKind::Chance, {}};
+    for (Seat k = 0; k < s[0]; ++k)
+      t.seats.push_back(k);
+    return t;
+  }
+  Roe<Bytes> play(std::span<const uint8_t>, Seat, std::span<const uint8_t>) const override { return Error("none"); }
+  Roe<Bytes> chance(std::span<const uint8_t> s, const Digest& value) const override {
+    return Bytes{s[0], static_cast<uint8_t>(1 + value[0] % s[0])};
+  }
+  std::optional<Outcome> outcome(std::span<const uint8_t> s) const override {
+    if (s[1] == 0)
+      return std::nullopt;
+    return Outcome{Outcome::Kind::Won, {static_cast<Seat>(s[1] - 1)}};
+  }
+};
+
+TEST(Match, ThreeSeatsCommitAndRevealAtOnceInTwoStepsOfThreeMoves) {
+  // pp-specs PL014: seats that move at once make one step, so none of them makes its move again. Three seats commit
+  // before any has seen another's, then reveal the same way: six moves after the start, and one outcome everywhere.
+  // (Chained one move per index, as before steps, the same round took 24 records.)
+  auto rules = std::make_shared<RollAll>();
   const PlayerId carol{"carol"};
   Counting random{1};
-  EXPECT_FALSE(Match::invite(rules, {kAlice, kBob, carol}, kAlice, {}, testing::seedOf(kAlice), random));
-  Invitation inv;
-  inv.game = std::string(rules->game());
-  inv.rules = rules->version();
-  inv.players = {kAlice, kBob, carol};
-  const auto bytes = encode(inv);
-  ASSERT_TRUE(bytes) << "the format carries three";
-  EXPECT_FALSE(Match::open(*bytes, kAlice, rules, kBob, testing::seedOf(kBob)));
-  EXPECT_TRUE(Match::invite(rules, {kAlice, kBob}, kAlice, {}, testing::seedOf(kAlice), random));
+  testing::Table t;
+  t.rules = rules;
+  auto alice = std::make_unique<testing::Device>(testing::Device{kAlice, std::nullopt});
+  auto m = Match::invite(rules, {kAlice, kBob, carol}, kAlice, {}, testing::seedOf(kAlice), random);
+  ASSERT_TRUE(m) << m.error().message;
+  alice->match.emplace(std::move(*m));
+  t.devices.push_back(std::move(alice));
+  t.invitation = matchOf(t, 0).takeOutbox().front();
+  t.sent.emplace_back(kAlice, t.invitation);
+  t.add(kBob);
+  t.add(carol);
+  ASSERT_TRUE(matchOf(t, 1).accept());
+  ASSERT_TRUE(matchOf(t, 2).accept());
+  t.deliver();
+  ASSERT_TRUE(matchOf(t, 0).started());
+  const size_t before = t.sent.size();
+  for (size_t i = 0; i < 3; ++i)
+    ASSERT_TRUE(matchOf(t, i).commit({})) << "seat " << i;
+  t.deliver();
+  for (size_t i = 0; i < 3; ++i) {
+    ASSERT_EQ(matchOf(t, i).due(), Due::Reveal) << "seat " << i;
+    ASSERT_TRUE(matchOf(t, i).reveal());
+  }
+  t.deliver();
+  EXPECT_EQ(t.sent.size() - before, 6u);
+  ASSERT_TRUE(matchOf(t, 0).outcome());
+  for (size_t i = 0; i < 3; ++i) {
+    EXPECT_EQ(matchOf(t, i).outcome(), matchOf(t, 0).outcome()) << "seat " << i;
+    EXPECT_EQ(matchOf(t, i).length(), 3u) << "the start, the commitments, the reveals";
+    EXPECT_TRUE(MatchProbe::settlesAsFromZero(matchOf(t, i)));
+  }
 }
 
 } // namespace

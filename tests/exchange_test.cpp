@@ -74,11 +74,14 @@ TEST(Exchange, ACommitThatLostTheExchangesFirstIndexToADrawOfferIsMadeAgainForTh
     matchOf(t, 0).receive(kBob, offer);
     matchOf(t, 1).receive(kAlice, commit);
     t.deliver();
-    // The offer stands at the index; Alice's commit follows it and declines it.
+    // The offer stands at the index (the step of commitments was not complete); Alice's commit is made again after it,
+    // and the step of commitments, once Bob's completes it, declines the offer.
     for (size_t i = 0; i < 2; ++i)
-      EXPECT_FALSE(matchOf(t, i).drawOffer()) << "device " << i;
+      EXPECT_TRUE(matchOf(t, i).drawOffer()) << "device " << i;
     ASSERT_TRUE(matchOf(t, 1).commit(std::span(&three, 1)));
     t.deliver();
+    for (size_t i = 0; i < 2; ++i)
+      EXPECT_FALSE(matchOf(t, i).drawOffer()) << "device " << i;
     ASSERT_TRUE(matchOf(t, 0).reveal());
     ASSERT_TRUE(matchOf(t, 1).reveal());
     t.deliver();
@@ -117,7 +120,8 @@ TEST(Exchange, ARevealThatDoesNotMatchItsCommitmentDoesNotFit) {
   Move changed = std::get<Move>(*decode(honest));
   changed.payload.back() = 9;
   EXPECT_EQ(matchOf(t, 1).receive(kAlice, *encode(changed)), Receipt::Refused);
-  EXPECT_EQ(matchOf(t, 1).receive(kAlice, honest), Receipt::Taken);
+  // The honest one is kept: its step of reveals waits for Bob's.
+  EXPECT_EQ(matchOf(t, 1).receive(kAlice, honest), Receipt::Kept);
 }
 
 TEST(Exchange, ChanceIsTheHashOfEverySeatsSecretAndTheSameEverywhere) {

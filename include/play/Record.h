@@ -108,6 +108,8 @@ Roe<Record> decode(std::span<const uint8_t> bytes);
 MatchId matchIdOf(std::span<const uint8_t> invitation);
 /** A move's hash from its bytes as they travelled. */
 MoveHash moveHashOf(std::span<const uint8_t> move);
+/** A step's hash from its moves' hashes in seat order: the move's own for a step of one (docs/FORMAT.md § Move). */
+MoveHash stepHashOf(std::span<const MoveHash> moves);
 /** An acceptance's hash from its bytes as they travelled: the move at index 0 names the acceptances it answers by it. */
 Digest acceptanceHashOf(std::span<const uint8_t> acceptance);
 /** The inviter's start commitment for a secret. */

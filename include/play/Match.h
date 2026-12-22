@@ -46,15 +46,14 @@ enum class Receipt : uint8_t {
 class Match final {
 public:
   // Every match is held with the seed of this device's person (play/Seed.h): each of its secrets is derived from it.
-  // A match is of two seats: more wait for a fork rule for more (pp-specs PL011).
+  // A match is of two to eight seats (pp-specs PL014).
 
   /** A new match this device's player (`self`, one of `players`) invites to: its invitation goes in the outbox. The
    *  invitation's nonce comes from `random`, the only thing the kit draws. */
   static Roe<Match> invite(std::shared_ptr<const Rules> rules, std::vector<PlayerId> players, PlayerId self,
                            Bytes options, const Seed& seed, RandomSource& random);
   /** A match from an invitation the carrier brought from `from`, held by this device's player `self`. An error when
-   *  the bytes are not an invitation, `from` is not its inviter, `rules` are not the game and version it names, or
-   *  it names more than two players. */
+   *  the bytes are not an invitation, `from` is not its inviter, `rules` are not the game and version it names. */
   static Roe<Match> open(std::span<const uint8_t> invitation, const PlayerId& from, std::shared_ptr<const Rules> rules,
                          PlayerId self, const Seed& seed);
 
@@ -95,7 +94,7 @@ public:
   Due due() const;
   /** Whether index 0 is on the log (every seat accepted and the inviter started). */
   bool started() const { return !log_.empty(); }
-  /** The number of moves on the log. */
+  /** The number of steps on the log (a step of one per move, where every turn names one seat). */
   size_t length() const { return log_.size(); }
   /** The game's state (empty before the start). */
   const Bytes& state() const { return position_.state; }
@@ -118,7 +117,7 @@ private:
     std::set<PlayerId> senders;
   };
   struct Exchange {
-    uint64_t begun = 0; // the index of its first move
+    uint64_t begun = 0; // the index of its step of commitments
     std::map<Seat, Digest> commitments;
     std::map<Seat, std::pair<Digest, Bytes>> revealed; // secret, choice
   };
@@ -131,18 +130,44 @@ private:
     std::optional<Outcome> outcome;
   };
   enum class Fit : uint8_t { Yes, No, OutOfStep };
+  // A step of the log: its hash, and its moves' hashes in seat order (docs/KIT.md § The log).
+  struct Step {
+    MoveHash hash;
+    std::vector<MoveHash> moves;
+  };
+  // A complete step the held moves make at an index: its moves in seat order, and its hash.
+  struct Candidate {
+    std::vector<const Held*> moves;
+    std::vector<MoveHash> hashes;
+    MoveHash hash;
+  };
+  // The complete steps at `index` after the step `previous`, in the position `at`; the first held move there that
+  // fits but for its state hash, if any, in `outOfStep`.
+  std::vector<Candidate> completeSteps(uint64_t index, const MoveHash& previous, const Position& at,
+                                       std::optional<MoveHash>* outOfStep) const;
+  Position applyStep(const Candidate& step, const Position& at) const;
+  // Whether a held move of `seat` fits in the step now open at the head of the log.
+  bool movedInOpenStep(Seat seat) const;
+  // The hash of the step at index `i - 1` that a move at `i` names, or the match's id at 0.
+  MoveHash previousAt(uint64_t i) const { return i == 0 ? MoveHash{id_.bytes} : log_.at(i - 1).hash; }
+  bool onLog(const MoveHash& move) const;
+  // Walking back from the step `step` at `index` to the step it names: Found puts that one's hash in `out`; NotHeld:
+  // no move of it is held; Unclear: the moves held there do not tell which (several different `previous`).
+  enum class Back : uint8_t { Found, NotHeld, Unclear };
+  Back previousOfStep(uint64_t index, const MoveHash& step, MoveHash* out) const;
 
   Match(std::shared_ptr<const Rules> rules, Invitation invitation, MatchId id, PlayerId self, const Seed& seed);
 
   StateHash stateHash(uint64_t index, const Position& at) const;
   Turn turnAt(const Position& at) const;
   Fit fits(const Held& m, uint64_t index, const Position& at) const;
-  Position apply(const Held& m, const Position& at) const;
+  // One move's effect on the position, in a step being applied in seat order (`base`: the position before the step).
+  Position apply(const Held& m, const Position& at, const Position& base) const;
   // Settles the log again from `index` (no further than its head): what stands before it is unchanged.
   void settleFrom(uint64_t index);
-  // The weight of each of `fitting`, the moves that fit at `index` after `at` (docs/KIT.md § The log): the most
-  // changes of seat along a branch of held, fitting moves that starts with it.
-  std::vector<uint64_t> weights(const std::vector<const Held*>& fitting, uint64_t index, const Position& at) const;
+  // The weight of each of `steps`, the complete steps at `index` after `at` (docs/KIT.md § The log): the most changes
+  // of seat along a branch of held, complete steps that starts with it, each step's moves read in seat order.
+  std::vector<uint64_t> weights(const std::vector<Candidate>& steps, uint64_t index, const Position& at) const;
   // Where a move held at `index` after `previous` can change the log from: the index of the first move off the log on
   // its way back to it (the fork it hangs from); the log's length when that way meets a move not held.
   uint64_t changesFrom(uint64_t index, MoveHash previous) const;
@@ -166,8 +191,19 @@ private:
     Bytes choice;
     std::map<MoveHash, uint64_t> commits;
   };
-  // On the settled log's evidence (src/Keep.cpp): a sealed choice this device is done with.
+  // Where this device revealed in an exchange: the index the exchange began at, the step before it and the step of
+  // commitments. A device reveals in an exchange only on the step of commitments it first revealed on (docs/KIT.md
+  // § The log, known limit): on another, made of the same seat's second commitment, it is stuck.
+  struct RevealedOn {
+    uint64_t begun = 0;
+    MoveHash before;
+    MoveHash step;
+  };
+  bool revealedOnAnotherStep() const;
+  // On the settled log's evidence (src/Keep.cpp): a sealed choice this device is done with; where it revealed, once
+  // that exchange stands past its step of reveals.
   bool finished(const Sealed& s) const;
+  bool finished(const RevealedOn& r) const;
   bool anotherSeatAfter(uint64_t index) const;
   std::vector<MoveHash> ownStillMatter(const std::set<MoveHash>& hashes) const;
 
@@ -183,12 +219,13 @@ private:
   std::map<uint64_t, std::map<MoveHash, Held>> moves_;
   std::set<MoveHash> own_;          // moves this device made
   std::set<MoveHash> resent_;       // own moves already made again after losing their index
-  std::vector<MoveHash> log_;       // the settled log
+  std::vector<Step> log_;           // the settled log
   std::vector<Position> positions_; // before each index of the log, and after it: one more than the log
   Position position_;               // after the log
   std::optional<MoveHash> outOfStep_;
   uint64_t outOfStepIndex_ = 0;
   std::vector<Sealed> sealed_; // this device's sealed choices not finished with
+  std::vector<RevealedOn> revealedOn_;
   std::vector<Bytes> outbox_;
 
   friend struct MatchProbe; // the tests' look inside (settling from index 0, to compare)

@@ -171,40 +171,36 @@ TEST(Resume, AfterARoundThatMadeACommitmentAgainForALaterExchange) {
   }
 }
 
-TEST(Resume, ARevealThatEndedTheExchangeAndLostItsIndexIsMadeAgainWithoutTheChoice) {
-  // Bob has revealed; Alice's reveal ends the exchange while Bob, not having seen it, offers a draw at the same
-  // index, and the offer wins it. Alice's reveal is made again from its own record, on a live device whose sealed
-  // choices are forgotten and on one resumed from what it stored.
+TEST(Resume, ARevealThatLostItsIndexToADrawOfferIsMadeAgainWithoutTheChoice) {
+  // Alice reveals first; Bob, not having seen it, offers a draw at the same index. The step of reveals is not complete
+  // (Bob has not revealed), so the offer, a step of one, stands there. Alice's reveal is made again from its own
+  // record, on a live device whose sealed choices are forgotten and on one resumed from what it stored; Bob's reveal
+  // then completes the step, which declines the offer.
   for (const bool resumed : {false, true}) {
-    bool found = false;
-    for (uint8_t nonce = 1; nonce < 64 && !found; ++nonce) {
-      Table t(std::make_shared<HighCard>(), nonce);
-      t.start();
-      ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1)));
-      ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1)));
-      t.both();
-      ASSERT_TRUE(t.bob.match->reveal());
-      t.both();
-      ASSERT_TRUE(t.alice.match->reveal());
-      ASSERT_TRUE(t.bob.match->offerDraw());
-      const Bytes offer = t.bob.match->takeOutbox().front();
-      (void)t.alice.store(t.alice.match->keep());
-      const Bytes reveal = t.alice.match->takeOutbox().front();
-      if (!(moveHashOf(offer) < moveHashOf(reveal)))
-        continue;
-      found = true;
-      t.alice.carrier->send(t.alice.match->id(), reveal);
-      t.bob.carrier->send(t.bob.match->id(), offer);
-      if (resumed) {
-        t.alice.die();
-        t.resume(t.alice);
-      }
-      MatchProbe::forgetChoices(*t.alice.match);
-      t.both();
-      expectRoundPlayed(t);
-      EXPECT_FALSE(t.alice.match->drawOffer());
+    Table t(std::make_shared<HighCard>());
+    t.start();
+    ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1)));
+    ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1)));
+    t.both();
+    ASSERT_TRUE(t.alice.match->reveal());
+    ASSERT_TRUE(t.bob.match->offerDraw());
+    const Bytes offer = t.bob.match->takeOutbox().front();
+    (void)t.alice.store(t.alice.match->keep());
+    const Bytes reveal = t.alice.match->takeOutbox().front();
+    t.alice.carrier->send(t.alice.match->id(), reveal);
+    t.bob.carrier->send(t.bob.match->id(), offer);
+    if (resumed) {
+      t.alice.die();
+      t.resume(t.alice);
     }
-    ASSERT_TRUE(found) << "no match found where the reveal loses to the draw offer";
+    MatchProbe::forgetChoices(*t.alice.match);
+    t.both();
+    EXPECT_TRUE(t.alice.match->drawOffer()) << (resumed ? "resumed" : "live");
+    ASSERT_EQ(t.bob.match->due(), Due::Reveal);
+    ASSERT_TRUE(t.bob.match->reveal());
+    t.both();
+    expectRoundPlayed(t);
+    EXPECT_FALSE(t.alice.match->drawOffer());
   }
 }
 
@@ -268,7 +264,9 @@ TEST(Resume, APersonsDevicesMakeOneRecordForChanceAndKeepNothingForIt) {
   ASSERT_FALSE(moves.empty());
   for (const auto& [at, hashes] : moves)
     EXPECT_EQ(hashes.size(), 1u) << "index " << at.first << " seat " << int(at.second);
-  EXPECT_LT(largest, 256u);
+  // A few move hashes (own moves at the log's latest index and in the step open above it), the outbox, and where the
+  // device revealed while its reveal is in the outbox.
+  EXPECT_LT(largest, 448u);
 }
 
 TEST(Resume, ACommitRightAfterResumeBesideOneStillInTheOutboxCanBeRevealedWhicheverStands) {
@@ -313,44 +311,43 @@ TEST(Resume, AStoreThatFailsSendsNothingAndTheNextExchangeSendsTheSame) {
   EXPECT_FALSE(t.alice.match->hasOutbox());
 }
 
-TEST(Resume, ASealedChoiceWhoseCommitALaterBuildCanStillPutOnTheLogIsKept) {
-  // Alice's two devices commit different choices at one index: X (the lower hash) and P. Bob's first device builds on
-  // P, so P stands where only that is held; Bob's second, offline, builds on X, and when that arrives both weigh the
-  // same and X, the lower hash, stands. The device that made X keeps its choice through a resume in between, in
-  // either order of arrival, and reveals it.
+TEST(Resume, ASealedChoiceWhoseCommitStandsInTheStepIsKeptAndRevealed) {
+  // Alice's two devices commit different choices in one step of commitments, and Bob commits once (his devices make
+  // the same record): two complete steps, of equal weight, so the one with the lower step hash stands. The device
+  // whose commit is in it keeps its choice through a resume in between, in either order of arrival, and reveals it;
+  // the other device waits for it.
   const uint8_t two = 2;
-  for (const bool buildOnPFirst : {true, false}) {
+  for (const bool otherFirst : {true, false}) {
     Fork f(std::make_shared<HighCard>());
     ASSERT_TRUE(f.a1->commit(std::span(&kSeven, 1)));
     ASSERT_TRUE(f.a2->commit(std::span(&two, 1)));
     const size_t c1 = f.take(*f.a1, kAlice), c2 = f.take(*f.a2, kAlice);
-    const bool firstLower = moveHashOf(f.sent[c1].second) < moveHashOf(f.sent[c2].second);
-    Match& low = firstLower ? *f.a1 : *f.a2;
-    const uint8_t lowChoice = firstLower ? kSeven : two;
-    const size_t x = firstLower ? c1 : c2, p = firstLower ? c2 : c1;
-    f.giveOne(*f.b1, p);
     ASSERT_TRUE(f.b1->commit(std::span(&kThree, 1)));
-    const size_t onP = f.take(*f.b1, kBob);
-    f.giveOne(*f.b2, x);
-    ASSERT_TRUE(f.b2->commit(std::span(&kThree, 1)));
-    const size_t onX = f.take(*f.b2, kBob);
+    const size_t bob = f.take(*f.b1, kBob);
+    const MoveHash b = moveHashOf(f.sent[bob].second);
+    const MoveHash s1 = stepHashOf(std::vector<MoveHash>{moveHashOf(f.sent[c1].second), b});
+    const MoveHash s2 = stepHashOf(std::vector<MoveHash>{moveHashOf(f.sent[c2].second), b});
+    const bool firstStands = s1 < s2;
+    Match& low = firstStands ? *f.a1 : *f.a2;
+    const uint8_t lowChoice = firstStands ? kSeven : two;
+    const size_t other = firstStands ? c2 : c1;
 
-    f.giveOne(low, p);
-    f.giveOne(low, buildOnPFirst ? onP : onX);
+    if (otherFirst)
+      f.giveOne(low, other);
+    f.giveOne(low, bob);
     // The device restarts from what it keeps now.
     auto again = Match::resume(f.invitation, low.keep(), f.rules, kAlice, testing::seedOf(kAlice));
     ASSERT_TRUE(again);
     low = std::move(*again);
     f.give(low, 0);
-    f.giveOne(low, buildOnPFirst ? onX : onP);
     for (Match* m : f.all()) {
       f.give(*m, 0);
       f.take(*m, m->self() == 0 ? kAlice : kBob);
     }
-    // X stands for Alice's seat: only the device that made it can reveal, and does; the other waits for it.
-    EXPECT_EQ((firstLower ? *f.a2 : *f.a1).due(), Due::Nothing);
+    // Only the device whose commit stands can reveal for Alice's seat; the other waits for it.
+    EXPECT_EQ((firstStands ? *f.a2 : *f.a1).due(), Due::Nothing);
     ASSERT_EQ(low.due(), Due::Reveal);
-    ASSERT_TRUE(low.reveal()) << (buildOnPFirst ? "built on P first" : "built on X first");
+    ASSERT_TRUE(low.reveal()) << (otherFirst ? "the other commit first" : "Bob's commit first");
     f.take(low, kAlice);
     for (Match* m : {&*f.b1, &*f.b2}) {
       f.give(*m, 0);
@@ -503,7 +500,9 @@ TEST(Resume, ASealedChoiceIsFinishedWithWhicheverSeatCommitsFirst) {
         t.both();
       }
       for (Phone* p : {&t.alice, &t.bob}) {
-        EXPECT_LE(MatchProbe::sealedChoices(*p->match), 1u) << p->person.value << " in round " << round;
+        // A choice is finished with once a step after its reveal holds another seat's move: the next round's step of
+        // commitments, so one round's choice is kept beside the next one's until that step is complete.
+        EXPECT_LE(MatchProbe::sealedChoices(*p->match), 2u) << p->person.value << " in round " << round;
         largest = std::max(largest, p->match->keep().size());
       }
     }
@@ -522,8 +521,10 @@ TEST(Resume, KeptBytesThatAreNotThisMatchsAreRefusedWhole) {
   longer.push_back(0);
   other[1] ^= 1; // the match id
   older[0] = 1;  // the version before secrets were derived
-  newer[0] = 3;
-  for (const Bytes* b : {&cut, &longer, &other, &older, &newer})
+  newer[0] = 4;
+  Bytes beforeSteps(kept.begin(), kept.end() - 8); // version 2 had no reveals kept
+  beforeSteps[0] = 2;
+  for (const Bytes* b : {&cut, &longer, &other, &older, &newer, &beforeSteps})
     EXPECT_FALSE(Match::resume(t.invitation, *b, t.rules, kAlice, testing::seedOf(kAlice)));
   EXPECT_FALSE(Match::resume(t.invitation, Bytes{}, t.rules, kAlice, testing::seedOf(kAlice)));
 }

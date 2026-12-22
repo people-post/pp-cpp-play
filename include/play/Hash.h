@@ -38,6 +38,7 @@ Digest labelledHash(std::string_view label, std::initializer_list<std::span<cons
 namespace label {
 inline constexpr std::string_view kMatch = "pp-play-match-v1";
 inline constexpr std::string_view kMove = "pp-play-move-v1";
+inline constexpr std::string_view kStep = "pp-play-step-v1";
 inline constexpr std::string_view kAccept = "pp-play-accept-v1";
 inline constexpr std::string_view kState = "pp-play-state-v1";
 inline constexpr std::string_view kStart = "pp-play-start-v1";
