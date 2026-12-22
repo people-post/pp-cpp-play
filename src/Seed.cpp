@@ -5,7 +5,9 @@
 namespace pp::play {
 namespace {
 
-// HMAC-SHA-256 under the seed of the label, the purpose, then each part (docs/FORMAT.md § Secrets).
+// HMAC-SHA-256 under the seed of the label, the purpose, then each part (docs/FORMAT.md § Secrets). The parts are
+// joined with no lengths: that is unambiguous only because, within a purpose, every part but the last has a fixed
+// size. A purpose with a variable-length part before the last would need its length in front of it.
 Digest derive(const Seed& seed, Purpose purpose, std::initializer_list<std::span<const uint8_t>> parts) {
   Bytes data(label::kDerive.begin(), label::kDerive.end());
   data.push_back(static_cast<uint8_t>(purpose));

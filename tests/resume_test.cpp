@@ -481,6 +481,37 @@ TEST(Resume, WhatIsKeptStaysSmallWhateverTheMatchesLength) {
   EXPECT_EQ(t.alice.match->outcome(), t.bob.match->outcome());
 }
 
+TEST(Resume, ASealedChoiceIsFinishedWithWhicheverSeatCommitsFirst) {
+  // Eighty rounds of high card with equal cards, so the match goes on: each seat's choice is finished with once its
+  // exchange has ended, whether it committed first or second, so every commit is accepted and what is kept stays
+  // small. (A choice recorded under the exchange's first index rather than its commit's was never finished for the
+  // seat that commits second, which was refused at the 65th round.)
+  for (const bool bobFirst : {false, true}) {
+    Table t(std::make_shared<HighCard>());
+    t.start();
+    size_t largest = 0;
+    for (int round = 0; round < 80; ++round) {
+      Phone& first = bobFirst ? t.bob : t.alice;
+      Phone& second = bobFirst ? t.alice : t.bob;
+      ASSERT_TRUE(first.match->commit(std::span(&kSeven, 1))) << "round " << round;
+      t.both();
+      ASSERT_TRUE(second.match->commit(std::span(&kSeven, 1))) << "round " << round;
+      t.both();
+      for (Phone* p : {&first, &second}) {
+        ASSERT_EQ(p->match->due(), Due::Reveal) << "round " << round;
+        ASSERT_TRUE(p->match->reveal());
+        t.both();
+      }
+      for (Phone* p : {&t.alice, &t.bob}) {
+        EXPECT_LE(MatchProbe::sealedChoices(*p->match), 1u) << p->person.value << " in round " << round;
+        largest = std::max(largest, p->match->keep().size());
+      }
+    }
+    EXPECT_FALSE(t.alice.match->outcome());
+    EXPECT_LT(largest, 512u) << (bobFirst ? "Bob" : "Alice") << " committing first";
+  }
+}
+
 TEST(Resume, KeptBytesThatAreNotThisMatchsAreRefusedWhole) {
   Table t(std::make_shared<HighCard>());
   t.start();

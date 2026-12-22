@@ -688,15 +688,16 @@ Roe<void> Match::commitWith(Bytes choice, std::optional<MoveHash> lost) {
   const uint64_t exchange = position_.exchange ? position_.exchange->begun : log_.size();
   const Digest secret = exchangeSecret(seed_, id_, exchange, log_.at(exchange - 1), self_, choice);
   const Digest c = commitmentOf(id_, exchange, self_, secret, choice);
+  const uint64_t index = log_.size(); // the commit move's own index, which finished() looks it up at
   if (auto r = make(Action::Commit, Bytes(c.begin(), c.end())); !r) {
     return r;
   }
   if (sealed) {
     const MoveHash made = moveHashOf(outbox_.back());
     if (again)
-      again->commits.emplace(made, exchange);
+      again->commits.emplace(made, index);
     else
-      sealed_.push_back(Sealed{std::move(choice), {{made, exchange}}});
+      sealed_.push_back(Sealed{std::move(choice), {{made, index}}});
   }
   return {};
 }
