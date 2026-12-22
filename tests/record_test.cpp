@@ -39,14 +39,18 @@ Invitation anInvitation() {
   inv.players = {PlayerId{"alice"}, PlayerId{"bob"}};
   inv.inviter = 0;
   inv.start = startCommitment(counting());
+  for (size_t i = 0; i < inv.nonce.size(); ++i)
+    inv.nonce[i] = static_cast<uint8_t>(32 + i);
   return inv;
 }
 
-// version 1, kind 1, "four-in-a-row", rules 1, no options, players alice and bob, inviter 0, the start commitment.
+// version 1, kind 1, "four-in-a-row", rules 1, no options, players alice and bob, inviter 0, the start commitment,
+// the nonce (bytes 32 to 63).
 const char* kInvitationHex =
     "0101000000000000000d666f75722d696e2d612d726f7700000001000000000000000000000000000000020000000000000005616c696365"
-    "0000000000000003626f6200af04339fd74df41a5e88ccc6cea904e77f8f131afe212b0c3737fafc92a6d0a3";
-const char* kMatchIdHex = "b59424729fc6c755a19d09e556ee391079524e393e248c448bf8c99b88af2c1b";
+    "0000000000000003626f6200af04339fd74df41a5e88ccc6cea904e77f8f131afe212b0c3737fafc92a6d0a3"
+    "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
+const char* kMatchIdHex = "1423f6065eb072bc3d975d8c4d79ab59aa30c6b22d15c8e15ad6920d103c4498";
 
 TEST(Record, AnInvitationsBytesAndItsMatchId) {
   const auto bytes = encode(anInvitation());
@@ -67,7 +71,7 @@ TEST(Record, AnAcceptancesBytes) {
   EXPECT_EQ(*bytes, fromHex(std::string("0102") + kMatchIdHex + "01" +
                             "abababababababababababababababababababababababababababababababab"));
   EXPECT_EQ(acceptanceHashOf(*bytes),
-            digestFromHex("85d6fe836caf2736ee68a99ca369438a9f2427eb50c9973aba07ea993b188581"));
+            digestFromHex("2df6287c35d76b02dbd5679d5d4835dccd8a1a1e1f638af99fdc1ee35b91af58"));
 }
 
 TEST(Record, AMovesBytesAndItsHash) {
@@ -85,7 +89,7 @@ TEST(Record, AMovesBytesAndItsHash) {
             fromHex(std::string("0103") + kMatchIdHex + "0000000000000000" + kMatchIdHex + "00" + std::string(64, '0') +
                     "03" + "0000000000000020" + "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
   EXPECT_EQ(moveHashOf(*bytes).bytes,
-            digestFromHex("d0fee315f563f5ec24275e11f20acfed00733ba850b737c1b792fd57d7795c05"));
+            digestFromHex("46b4b8886db2e150e7540b4d87bba95f220c9f4a53c2d934be2283e77a5d1b47"));
 }
 
 TEST(Record, WhatIsEncodedDecodesTheSame) {
@@ -186,7 +190,7 @@ TEST(Record, ValuesOutsideTheLimitsAreNeitherEncodedNorDecoded) {
   EXPECT_EQ(faultOf(bytes), static_cast<int32_t>(RecordFault::OutOfLimits));
   // And an invitation whose inviter is not one of its seats.
   Bytes invBytes = *encode(anInvitation());
-  invBytes[invBytes.size() - 33] = 2; // the inviter, before the 32-byte commitment
+  invBytes[invBytes.size() - 65] = 2; // the inviter, before the 32-byte commitment and the 32-byte nonce
   EXPECT_EQ(faultOf(invBytes), static_cast<int32_t>(RecordFault::OutOfLimits));
 }
 

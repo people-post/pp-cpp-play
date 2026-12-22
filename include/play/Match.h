@@ -9,6 +9,7 @@
 #include "play/RandomSource.h"
 #include "play/Record.h"
 #include "play/Rules.h"
+#include "play/Seed.h"
 
 #include <cstdint>
 #include <map>
@@ -27,6 +28,8 @@ enum class Due : uint8_t {
   Play,    // play a move (an open turn)
   Commit,  // commit to a choice or a secret (a sealed or chance turn)
   Reveal,  // reveal it, now that every seat has committed
+  Stuck,   // this seat waits on a secret of its own that this device's seed no longer opens (the account's key
+           // changed, pp-specs PL010): after the start only giving up goes on; before it the match does not start
 };
 
 /** What became of a record handed to a match. */
@@ -42,23 +45,28 @@ enum class Receipt : uint8_t {
 
 class Match final {
 public:
+  // Every match is held with the seed of this device's person (play/Seed.h): each of its secrets is derived from it.
+  // A match is of two seats: more wait for a fork rule for more (pp-specs PL011).
+
   /** A new match this device's player (`self`, one of `players`) invites to: its invitation goes in the outbox. The
-   *  start secret comes from `random`. */
+   *  invitation's nonce comes from `random`, the only thing the kit draws. */
   static Roe<Match> invite(std::shared_ptr<const Rules> rules, std::vector<PlayerId> players, PlayerId self,
-                           Bytes options, RandomSource& random);
+                           Bytes options, const Seed& seed, RandomSource& random);
   /** A match from an invitation the carrier brought from `from`, held by this device's player `self`. An error when
-   *  the bytes are not an invitation, `from` is not its inviter, or `rules` are not the game and version it names. */
+   *  the bytes are not an invitation, `from` is not its inviter, `rules` are not the game and version it names, or
+   *  it names more than two players. */
   static Roe<Match> open(std::span<const uint8_t> invitation, const PlayerId& from, std::shared_ptr<const Rules> rules,
-                         PlayerId self);
+                         PlayerId self, const Seed& seed);
 
   /** The match again after this device restarted, from its invitation and the bytes `keep` gave (docs/KIT.md § What
    *  a product keeps); the carrier's records then come in as on any device. An error when the kept bytes do not
    *  decode, name another match or exceed their limits. */
   static Roe<Match> resume(std::span<const uint8_t> invitation, std::span<const uint8_t> kept,
-                           std::shared_ptr<const Rules> rules, PlayerId self);
+                           std::shared_ptr<const Rules> rules, PlayerId self, const Seed& seed);
 
   /** What this device must keep to go on after a restart: bytes the product stores beside the match, on this device
-   *  only, before anything in the outbox goes to the carrier. As private as the secrets in them. */
+   *  only, before anything in the outbox goes to the carrier. They hold no secret, but its sealed choices not yet
+   *  revealed: as private as those. */
   Bytes keep() const;
 
   /** A record the carrier brought from `from`. */
@@ -66,9 +74,9 @@ public:
 
   // This device's own moves, as its player's seat. Each is added at the head of the log and its bytes go in the
   // outbox; an error when it is not allowed now.
-  Roe<void> accept(RandomSource& random); // a seat other than the inviter's
+  Roe<void> accept(); // a seat other than the inviter's
   Roe<void> play(std::span<const uint8_t> move);
-  Roe<void> commit(std::span<const uint8_t> choice, RandomSource& random); // a sealed choice, or none for chance
+  Roe<void> commit(std::span<const uint8_t> choice); // a sealed choice, or none for chance
   Roe<void> reveal();
   Roe<void> giveUp();
   Roe<void> offerDraw();
@@ -124,7 +132,7 @@ private:
   };
   enum class Fit : uint8_t { Yes, No, OutOfStep };
 
-  Match(std::shared_ptr<const Rules> rules, Invitation invitation, MatchId id, PlayerId self);
+  Match(std::shared_ptr<const Rules> rules, Invitation invitation, MatchId id, PlayerId self, const Seed& seed);
 
   StateHash stateHash(uint64_t index, const Position& at) const;
   Turn turnAt(const Position& at) const;
@@ -132,35 +140,41 @@ private:
   Position apply(const Held& m, const Position& at) const;
   // Settles the log again from `index` (no further than its head): what stands before it is unchanged.
   void settleFrom(uint64_t index);
-  // After a record at `index` arrived or was made: it can change the move picked at the index before it.
-  void settleAround(uint64_t index) { settleFrom(index > 0 ? index - 1 : 0); }
+  // The weight of each of `fitting`, the moves that fit at `index` after `at` (docs/KIT.md § The log): the most
+  // changes of seat along a branch of held, fitting moves that starts with it.
+  std::vector<uint64_t> weights(const std::vector<const Held*>& fitting, uint64_t index, const Position& at) const;
+  // Where a move held at `index` after `previous` can change the log from: the index of the first move off the log on
+  // its way back to it (the fork it hangs from); the log's length when that way meets a move not held.
+  uint64_t changesFrom(uint64_t index, MoveHash previous) const;
   const Position& positionAt(uint64_t index) const { return positions_.at(index); }
   Receipt add(const PlayerId& from, Bytes bytes, Move move);
   Roe<void> make(Action action, Bytes payload);
-  // Commits to `secret` and `choice` (again, for the secret at `again`, after its commit lost its index).
-  Roe<void> commitWith(const Digest& secret, Bytes choice, std::optional<size_t> again);
+  // Commits to `choice` in the exchange as the log has it now (again, after the commit `lost` lost its index).
+  Roe<void> commitWith(Bytes choice, std::optional<MoveHash> lost);
+  // The payload of this seat's reveal in the exchange now open, if this device's seed opens its commitment there.
+  std::optional<Bytes> revealPayload() const;
+  // Whether this device made the commit of this seat that stands in the exchange now open.
+  bool madeTheCommitHere() const;
   void resendLost();
   void startIfReady();
+  Digest ownStartSecret() const { return startSecret(seed_, invitation_.nonce); }
   const Acceptance* acceptanceFor(Seat seat, const Digest& hash) const;
   bool awaitsAcceptance(const Move& start) const;
-  // A secret this device committed to, and the commit moves made from it (one that lost its index is made again).
-  struct Secret {
-    Digest secret;
+  // A sealed choice this device committed to, and the commit moves made from it with their index (one that lost its
+  // index is made again). Its secrets are derived again whenever they are needed: none is kept.
+  struct Sealed {
     Bytes choice;
-    std::set<MoveHash> commits;
+    std::map<MoveHash, uint64_t> commits;
   };
-  // On the settled log's evidence (src/Keep.cpp): a secret revealed for good, a secret none of whose commits can
-  // be on the log any more, either one finished with; a commit move that can no longer be on the log or made again.
-  bool revealed(const Secret& s) const;
-  bool deadCommit(const MoveHash& commit) const;
+  // On the settled log's evidence (src/Keep.cpp): a sealed choice this device is done with.
+  bool finished(const Sealed& s) const;
   bool anotherSeatAfter(uint64_t index) const;
-  bool builtOnByAnother(uint64_t index) const;
-  bool finished(const Secret& s) const;
   std::vector<MoveHash> ownStillMatter(const std::set<MoveHash>& hashes) const;
 
   std::shared_ptr<const Rules> rules_;
   Invitation invitation_;
   MatchId id_;
+  Seed seed_;
   PlayerId selfId_;
   Seat self_ = 0;
   // Acceptances held, by seat: their hash, the acceptance.
@@ -174,8 +188,7 @@ private:
   Position position_;               // after the log
   std::optional<MoveHash> outOfStep_;
   uint64_t outOfStepIndex_ = 0;
-  std::optional<Digest> startSecret_; // this device's, as the inviter
-  std::vector<Secret> secrets_;       // this device's commitments not finished with, never replaced
+  std::vector<Sealed> sealed_; // this device's sealed choices not finished with
   std::vector<Bytes> outbox_;
 
   friend struct MatchProbe; // the tests' look inside (settling from index 0, to compare)

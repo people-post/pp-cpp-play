@@ -1,6 +1,8 @@
 // A device that restarts (docs/KIT.md § What a product keeps): the bytes a match keeps, stored before anything is
-// sent, and the match opened again from them while the carrier's records come in again.
+// sent, and the match opened again from them while the carrier's records come in again. They hold no secret: each is
+// derived again from the person's seed (pp-specs PL010).
 
+#include "fork.h"
 #include "games.h"
 #include "play/InMemory.h"
 #include "play/games/FourInARow.h"
@@ -11,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -20,6 +23,7 @@ namespace pp::play {
 namespace {
 
 using testing::Counting;
+using testing::Fork;
 using testing::HighCard;
 using testing::kAlice;
 using testing::kBob;
@@ -48,19 +52,19 @@ struct Table {
   Phone bob{kBob, table.carrierFor(kBob), std::nullopt, {}};
   Bytes invitation;
 
-  explicit Table(std::shared_ptr<const Rules> r) : rules(std::move(r)) {
-    Counting random{1};
-    auto m = Match::invite(rules, {kAlice, kBob}, kAlice, {}, random);
+  explicit Table(std::shared_ptr<const Rules> r, uint8_t nonce = 1) : rules(std::move(r)) {
+    Counting random{nonce};
+    auto m = Match::invite(rules, {kAlice, kBob}, kAlice, {}, testing::seedOf(kAlice), random);
     EXPECT_TRUE(m);
     alice.match.emplace(std::move(*m));
     alice.exchange();
     invitation = alice.carrier->kept(alice.match->id()).front().record;
-    auto opened = Match::open(invitation, kAlice, rules, kBob);
+    auto opened = Match::open(invitation, kAlice, rules, kBob, testing::seedOf(kBob));
     EXPECT_TRUE(opened);
     bob.match.emplace(std::move(*opened));
   }
-  void resume(Phone& p) {
-    auto m = Match::resume(invitation, p.stored, rules, p.person);
+  void resume(Phone& p, std::optional<Seed> seed = std::nullopt) {
+    auto m = Match::resume(invitation, p.stored, rules, p.person, seed ? *seed : testing::seedOf(p.person));
     ASSERT_TRUE(m) << m.error().message;
     p.match.emplace(std::move(*m));
   }
@@ -71,8 +75,7 @@ struct Table {
     }
   }
   void start() {
-    Counting random{50};
-    ASSERT_TRUE(bob.match->accept(random));
+    ASSERT_TRUE(bob.match->accept());
     both();
     ASSERT_TRUE(alice.match->started());
     ASSERT_TRUE(bob.match->started());
@@ -92,14 +95,12 @@ void expectRoundPlayed(Table& t) {
 TEST(Resume, BetweenACommitAndItsReveal) {
   Table t(std::make_shared<HighCard>());
   t.start();
-  Counting secret{60};
-  ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1), secret));
+  ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1)));
   t.alice.exchange();
   t.alice.die();
   t.resume(t.alice);
   t.both();
-  Counting bobSecret{70};
-  ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1), bobSecret));
+  ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1)));
   t.both();
   ASSERT_EQ(t.alice.match->due(), Due::Reveal);
   ASSERT_TRUE(t.alice.match->reveal());
@@ -111,8 +112,7 @@ TEST(Resume, BetweenACommitAndItsReveal) {
 TEST(Resume, AnInviterBeforeIndexZero) {
   Table t(std::make_shared<HighCard>());
   t.alice.die();
-  Counting random{50};
-  ASSERT_TRUE(t.bob.match->accept(random));
+  ASSERT_TRUE(t.bob.match->accept());
   t.bob.exchange();
   t.resume(t.alice);
   t.both();
@@ -124,16 +124,14 @@ TEST(Resume, AnInviterBeforeIndexZero) {
 TEST(Resume, ADeviceThatDiedBetweenStoringAndSendingSendsTheSameAgain) {
   Table t(std::make_shared<HighCard>());
   t.start();
-  Counting secret{60};
-  ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1), secret));
+  ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1)));
   // What exchange does, cut short: stored, taken, and the device dies before the carrier has it.
   (void)t.alice.store(t.alice.match->keep());
   (void)t.alice.match->takeOutbox();
   t.alice.die();
   t.resume(t.alice);
   t.both();
-  Counting bobSecret{70};
-  ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1), bobSecret));
+  ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1)));
   t.both();
   ASSERT_TRUE(t.alice.match->reveal());
   ASSERT_TRUE(t.bob.match->reveal());
@@ -142,14 +140,13 @@ TEST(Resume, ADeviceThatDiedBetweenStoringAndSendingSendsTheSameAgain) {
 }
 
 TEST(Resume, AfterARoundThatMadeACommitmentAgainForALaterExchange) {
-  // Alice's commit loses the exchange's first index to Bob's draw offer (a secret is found that makes it so); her
+  // Alice's commit loses the exchange's first index to Bob's draw offer (a match is found where it does); her
   // exchange makes it again for the next index and sends it, and the device dies right after that round.
-  for (uint8_t seed = 1;; ++seed) {
-    ASSERT_LT(seed, 64) << "no secret found that loses to the draw offer";
-    Table t(std::make_shared<HighCard>());
+  for (uint8_t nonce = 1;; ++nonce) {
+    ASSERT_LT(nonce, 64) << "no match found where the commit loses to the draw offer";
+    Table t(std::make_shared<HighCard>(), nonce);
     t.start();
-    Counting secret{seed};
-    ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1), secret));
+    ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1)));
     ASSERT_TRUE(t.bob.match->offerDraw());
     (void)t.alice.store(t.alice.match->keep());
     const Bytes commit = t.alice.match->takeOutbox().front();
@@ -164,8 +161,7 @@ TEST(Resume, AfterARoundThatMadeACommitmentAgainForALaterExchange) {
     t.alice.die();
     t.resume(t.alice);
     t.both();
-    Counting bobSecret{200};
-    ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1), bobSecret));
+    ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1)));
     t.both();
     ASSERT_TRUE(t.alice.match->reveal());
     ASSERT_TRUE(t.bob.match->reveal());
@@ -175,18 +171,17 @@ TEST(Resume, AfterARoundThatMadeACommitmentAgainForALaterExchange) {
   }
 }
 
-TEST(Resume, ARevealThatEndedTheExchangeAndLostItsIndexIsMadeAgainWithoutTheSecret) {
+TEST(Resume, ARevealThatEndedTheExchangeAndLostItsIndexIsMadeAgainWithoutTheChoice) {
   // Bob has revealed; Alice's reveal ends the exchange while Bob, not having seen it, offers a draw at the same
-  // index, and the offer wins it. Alice's reveal is made again from its own record, on a live device whose secrets
-  // are forgotten and on one resumed from what it stored.
+  // index, and the offer wins it. Alice's reveal is made again from its own record, on a live device whose sealed
+  // choices are forgotten and on one resumed from what it stored.
   for (const bool resumed : {false, true}) {
     bool found = false;
-    for (uint8_t seed = 1; seed < 64 && !found; ++seed) {
-      Table t(std::make_shared<HighCard>());
+    for (uint8_t nonce = 1; nonce < 64 && !found; ++nonce) {
+      Table t(std::make_shared<HighCard>(), nonce);
       t.start();
-      Counting secret{seed}, bobSecret{200};
-      ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1), secret));
-      ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1), bobSecret));
+      ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1)));
+      ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1)));
       t.both();
       ASSERT_TRUE(t.bob.match->reveal());
       t.both();
@@ -204,35 +199,34 @@ TEST(Resume, ARevealThatEndedTheExchangeAndLostItsIndexIsMadeAgainWithoutTheSecr
         t.alice.die();
         t.resume(t.alice);
       }
-      MatchProbe::forgetSecrets(*t.alice.match);
+      MatchProbe::forgetChoices(*t.alice.match);
       t.both();
       expectRoundPlayed(t);
       EXPECT_FALSE(t.alice.match->drawOffer());
     }
-    ASSERT_TRUE(found) << "no secret found that loses to the draw offer";
+    ASSERT_TRUE(found) << "no match found where the reveal loses to the draw offer";
   }
 }
 
-TEST(Resume, SecretsAnotherDeviceOfThePersonMadeUnusableAreDropped) {
-  // Both of Alice's devices commit in every one of a hundred chance exchanges, as a product does by itself; only one
-  // commitment of her seat stands in each, so the other device never reveals its secret. Those go once the log shows
-  // for good they cannot be used: the device keeps few, can always commit, and what it keeps always resumes.
+TEST(Resume, APersonsDevicesMakeOneRecordForChanceAndKeepNothingForIt) {
+  // Both of Alice's devices commit and reveal in every one of a hundred chance exchanges, as a product may do by
+  // itself: they make the same records, so the log never forks, and neither keeps anything for chance. What they
+  // keep always resumes.
   auto rules = std::make_shared<testing::ChanceRounds>();
   InMemoryTable table;
   Counting random{1};
-  auto invited = Match::invite(rules, {kAlice, kBob}, kAlice, {}, random);
+  auto invited = Match::invite(rules, {kAlice, kBob}, kAlice, {}, testing::seedOf(kAlice), random);
   ASSERT_TRUE(invited);
   std::vector<Phone> phones;
   phones.push_back(Phone{kAlice, table.carrierFor(kAlice), std::move(*invited), {}});
   phones[0].exchange();
   const Bytes invitation = phones[0].carrier->kept(phones[0].match->id()).front().record;
   for (const PlayerId& person : {kAlice, kBob}) {
-    auto opened = Match::open(invitation, kAlice, rules, person);
+    auto opened = Match::open(invitation, kAlice, rules, person, testing::seedOf(person));
     ASSERT_TRUE(opened);
     phones.push_back(Phone{person, table.carrierFor(person), std::move(*opened), {}});
   }
-  Counting secrets{100};
-  ASSERT_TRUE(phones[2].match->accept(secrets));
+  ASSERT_TRUE(phones[2].match->accept());
   auto round = [&] {
     for (int k = 0; k < 3; ++k)
       for (Phone& p : phones)
@@ -243,61 +237,72 @@ TEST(Resume, SecretsAnotherDeviceOfThePersonMadeUnusableAreDropped) {
   for (int i = 0; i < 300 && !phones[2].match->outcome(); ++i) {
     for (Phone& p : phones) {
       if (p.match->due() == Due::Commit) {
-        ASSERT_TRUE(p.match->commit({}, secrets)) << p.person.value << " in round " << i;
+        ASSERT_TRUE(p.match->commit({})) << p.person.value << " in round " << i;
       }
     }
     round();
     for (Phone& p : phones) {
-      if (p.match->due() == Due::Reveal)
-        (void)p.match->reveal(); // the device whose commitment did not stand has nothing to reveal
+      if (p.match->due() == Due::Reveal) {
+        ASSERT_TRUE(p.match->reveal()) << p.person.value << " in round " << i;
+      }
     }
     round();
     for (Phone& p : phones) {
-      largest = std::max(largest, MatchProbe::secrets(*p.match));
-      ASSERT_TRUE(Match::resume(invitation, p.match->keep(), rules, p.person)) << "round " << i;
+      largest = std::max(largest, p.stored.size());
+      EXPECT_EQ(MatchProbe::sealedChoices(*p.match), 0u);
+      ASSERT_TRUE(Match::resume(invitation, p.match->keep(), rules, p.person, testing::seedOf(p.person)))
+          << "round " << i;
     }
   }
   ASSERT_TRUE(phones[2].match->outcome());
-  EXPECT_EQ(phones[0].match->state(), Bytes{100});
-  EXPECT_EQ(phones[1].match->state(), Bytes{100});
-  EXPECT_LE(largest, 3u);
+  for (const Phone& p : phones)
+    EXPECT_EQ(p.match->state(), Bytes{100}) << p.person.value;
+  // The table never holds two different moves of one seat at one index: Alice's devices made the same records. (It
+  // holds moves that lost their index to the other seat's, made again at the next, as when two people move at once.)
+  std::map<std::pair<uint64_t, Seat>, std::set<MoveHash>> moves;
+  for (const Carried& c : table.carrierFor(kBob)->kept(phones[0].match->id())) {
+    const auto r = decode(c.record);
+    if (const auto* m = std::get_if<Move>(&*r))
+      moves[{m->index, m->seat}].insert(moveHashOf(c.record));
+  }
+  ASSERT_FALSE(moves.empty());
+  for (const auto& [at, hashes] : moves)
+    EXPECT_EQ(hashes.size(), 1u) << "index " << at.first << " seat " << int(at.second);
+  EXPECT_LT(largest, 256u);
 }
 
 TEST(Resume, ACommitRightAfterResumeBesideOneStillInTheOutboxCanBeRevealedWhicheverStands) {
   // Misuse: after resuming, the product lets the player commit before exchanging, while the commitment made before
-  // the restart is still in the outbox. Both reach the same index; whichever stands, this device holds its secret.
+  // the restart is still in the outbox. Both reach the same index; whichever stands, this device keeps its choice.
   const uint8_t two = 2;
   std::set<std::pair<uint8_t, uint8_t>> outcomes; // the points after the round
-  for (uint8_t seed = 1; seed <= 12; ++seed) {
-    Table t(std::make_shared<HighCard>());
+  for (uint8_t nonce = 1; nonce <= 12; ++nonce) {
+    Table t(std::make_shared<HighCard>(), nonce);
     t.start();
-    Counting secret{seed};
-    ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1), secret));
+    ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1)));
     (void)t.alice.store(t.alice.match->keep());
     (void)t.alice.match->takeOutbox(); // died before sending
     t.alice.die();
     t.resume(t.alice);
     for (const Carried& c : t.alice.carrier->kept(t.alice.match->id())) // records in, nothing sent yet
       (void)t.alice.match->receive(c.from, c.record);
-    ASSERT_TRUE(t.alice.match->commit(std::span(&two, 1), secret));
+    ASSERT_TRUE(t.alice.match->commit(std::span(&two, 1)));
     t.both();
-    Counting bobSecret{200};
-    ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1), bobSecret));
+    ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1)));
     t.both();
-    ASSERT_TRUE(t.alice.match->reveal()) << "seed " << int(seed);
+    ASSERT_TRUE(t.alice.match->reveal()) << "nonce " << int(nonce);
     ASSERT_TRUE(t.bob.match->reveal());
     t.both();
     EXPECT_EQ(t.alice.match->state(), t.bob.match->state());
     outcomes.insert({t.alice.match->state()[2], t.alice.match->state()[3]});
   }
-  EXPECT_EQ(outcomes.size(), 2u) << "both commitments stood in some seed"; // 7 beats 3 (1, 0); 2 loses (0, 1)
+  EXPECT_EQ(outcomes.size(), 2u) << "both commitments stood in some match"; // 7 beats 3 (1, 0); 2 loses (0, 1)
 }
 
 TEST(Resume, AStoreThatFailsSendsNothingAndTheNextExchangeSendsTheSame) {
   Table t(std::make_shared<HighCard>());
   t.start();
-  Counting secret{60};
-  ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1), secret));
+  ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1)));
   const size_t before = t.onTable();
   const auto failed = exchange(*t.alice.match, *t.alice.carrier, [](std::span<const uint8_t>) { return false; });
   EXPECT_FALSE(failed);
@@ -308,67 +313,32 @@ TEST(Resume, AStoreThatFailsSendsNothingAndTheNextExchangeSendsTheSame) {
   EXPECT_FALSE(t.alice.match->hasOutbox());
 }
 
-// Four devices at one match, records handed by hand: Alice's two and Bob's two.
-struct Fork {
-  std::shared_ptr<const Rules> rules;
-  std::vector<std::pair<PlayerId, Bytes>> sent; // every record, with its sender
-  Bytes invitation;
-  std::optional<Match> a1, a2, b1, b2;
-
-  explicit Fork(std::shared_ptr<const Rules> r) : rules(std::move(r)) {
-    Counting random{1};
-    a1.emplace(std::move(*Match::invite(rules, {kAlice, kBob}, kAlice, {}, random)));
-    invitation = a1->takeOutbox().front();
-    a2.emplace(std::move(*Match::open(invitation, kAlice, rules, kAlice)));
-    b1.emplace(std::move(*Match::open(invitation, kAlice, rules, kBob)));
-    b2.emplace(std::move(*Match::open(invitation, kAlice, rules, kBob)));
-    Counting accept{100};
-    EXPECT_TRUE(b1->accept(accept));
-    take(*b1, kBob);
-    give(*a1, 0);
-    take(*a1, kAlice); // the start
-    for (Match* m : {&*a2, &*b1, &*b2})
-      give(*m, 0);
-  }
-  // The device's outbox, sent; the record's index in `sent` of the last one.
-  size_t take(Match& m, const PlayerId& person) {
-    for (Bytes& b : m.takeOutbox())
-      sent.emplace_back(person, std::move(b));
-    return sent.size() - 1;
-  }
-  // Every record sent from `from` on, to `m`.
-  void give(Match& m, size_t from) {
-    for (size_t k = from; k < sent.size(); ++k)
-      m.receive(sent[k].first, sent[k].second);
-  }
-  void giveOne(Match& m, size_t k) { m.receive(sent[k].first, sent[k].second); }
-  std::vector<Match*> all() { return {&*a1, &*a2, &*b1, &*b2}; }
-};
-
-TEST(Resume, ALostCommitThatALaterBuildCanStillPutOnTheLogKeepsItsSecret) {
-  // Alice's two devices commit at one index: X (the lower hash) and P. Bob's first device builds on P, so P stands
-  // where both are held; Bob's second, offline, builds on X, and when that arrives both are built on and X, the lower
-  // hash, stands. The device that made X keeps its secret through a resume in between, in either order of arrival.
+TEST(Resume, ASealedChoiceWhoseCommitALaterBuildCanStillPutOnTheLogIsKept) {
+  // Alice's two devices commit different choices at one index: X (the lower hash) and P. Bob's first device builds on
+  // P, so P stands where only that is held; Bob's second, offline, builds on X, and when that arrives both weigh the
+  // same and X, the lower hash, stands. The device that made X keeps its choice through a resume in between, in
+  // either order of arrival, and reveals it.
+  const uint8_t two = 2;
   for (const bool buildOnPFirst : {true, false}) {
-    Fork f(std::make_shared<testing::ChanceRounds>());
-    Counting r1{10}, r2{20}, rb{30};
-    ASSERT_TRUE(f.a1->commit({}, r1));
-    ASSERT_TRUE(f.a2->commit({}, r2));
+    Fork f(std::make_shared<HighCard>());
+    ASSERT_TRUE(f.a1->commit(std::span(&kSeven, 1)));
+    ASSERT_TRUE(f.a2->commit(std::span(&two, 1)));
     const size_t c1 = f.take(*f.a1, kAlice), c2 = f.take(*f.a2, kAlice);
     const bool firstLower = moveHashOf(f.sent[c1].second) < moveHashOf(f.sent[c2].second);
     Match& low = firstLower ? *f.a1 : *f.a2;
+    const uint8_t lowChoice = firstLower ? kSeven : two;
     const size_t x = firstLower ? c1 : c2, p = firstLower ? c2 : c1;
     f.giveOne(*f.b1, p);
-    ASSERT_TRUE(f.b1->commit({}, rb));
+    ASSERT_TRUE(f.b1->commit(std::span(&kThree, 1)));
     const size_t onP = f.take(*f.b1, kBob);
     f.giveOne(*f.b2, x);
-    ASSERT_TRUE(f.b2->commit({}, rb));
+    ASSERT_TRUE(f.b2->commit(std::span(&kThree, 1)));
     const size_t onX = f.take(*f.b2, kBob);
 
     f.giveOne(low, p);
     f.giveOne(low, buildOnPFirst ? onP : onX);
     // The device restarts from what it keeps now.
-    auto again = Match::resume(f.invitation, low.keep(), f.rules, kAlice);
+    auto again = Match::resume(f.invitation, low.keep(), f.rules, kAlice, testing::seedOf(kAlice));
     ASSERT_TRUE(again);
     low = std::move(*again);
     f.give(low, 0);
@@ -377,7 +347,8 @@ TEST(Resume, ALostCommitThatALaterBuildCanStillPutOnTheLogKeepsItsSecret) {
       f.give(*m, 0);
       f.take(*m, m->self() == 0 ? kAlice : kBob);
     }
-    // X stands for Alice's seat: only the device that made it can reveal, and does.
+    // X stands for Alice's seat: only the device that made it can reveal, and does; the other waits for it.
+    EXPECT_EQ((firstLower ? *f.a2 : *f.a1).due(), Due::Nothing);
     ASSERT_EQ(low.due(), Due::Reveal);
     ASSERT_TRUE(low.reveal()) << (buildOnPFirst ? "built on P first" : "built on X first");
     f.take(low, kAlice);
@@ -388,16 +359,20 @@ TEST(Resume, ALostCommitThatALaterBuildCanStillPutOnTheLogKeepsItsSecret) {
     }
     for (Match* m : f.all())
       f.give(*m, 0);
-    for (Match* m : f.all())
-      EXPECT_EQ(m->state(), Bytes{1});
+    const Bytes played{10, 10, static_cast<uint8_t>(lowChoice > kThree ? 1 : 0),
+                       static_cast<uint8_t>(lowChoice < kThree ? 1 : 0)};
+    for (Match* m : f.all()) {
+      EXPECT_EQ(m->state(), played);
+      EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m));
+    }
   }
 }
 
-TEST(Resume, KnownBehaviourALateSecondBuildOnTheLowerOfTwoMovesRewindsTheLog) {
-  // Known behaviour of the tie rule, kept here as a test so a change to it is seen (docs/KIT.md § When a move is
-  // final). Alice's two devices play different columns at one index; Bob builds on the higher-hash one and seven more
-  // moves follow on it. Then a move of Bob's other device, built on the lower-hash one while it was offline, arrives:
-  // both are built on, the lower hash stands, and the log from that index is replaced.
+TEST(Resume, ALateSecondBuildOnTheLowerOfTwoMovesNoLongerRewindsTheLog) {
+  // What pp-specs PL011 closed (docs/KIT.md § When a move is final). Alice's two devices play different columns at one
+  // index; Bob builds on the higher-hash one and seven more moves follow on it. Then a move of Bob's other device,
+  // built on the lower-hash one while it was offline, arrives: that branch has one change of seat, the other eight, and
+  // the log stays where it was.
   Fork f(std::make_shared<games::FourInARow>());
   const Seat aliceSeat = 0;
   // Alice moves first or Bob does; either way the fork is at Alice's first move.
@@ -433,41 +408,58 @@ TEST(Resume, KnownBehaviourALateSecondBuildOnTheLowerOfTwoMovesRewindsTheLog) {
   }
   ASSERT_EQ(high.length(), k + 8);
   ASSERT_EQ(f.b1->length(), k + 8);
-  // Bob's offline device comes back with its move on X.
+  const Bytes state = high.state();
+  // Bob's offline device comes back with its move on X; a fresh device gets everything.
   for (Match* m : {&high, &*f.b1}) {
     f.giveOne(*m, x);
     f.giveOne(*m, onX);
   }
-  // Both moves at k are built on by Bob; X has the lower hash and stands: the seven moves after it are gone.
-  for (Match* m : {&high, &*f.b1}) {
-    EXPECT_EQ(m->length(), k + 2);
+  auto fresh = Match::open(f.invitation, kAlice, f.rules, kBob, testing::seedOf(kBob));
+  ASSERT_TRUE(fresh);
+  f.give(*fresh, 0);
+  for (Match* m : {&high, &*f.b1, &*fresh}) {
+    EXPECT_EQ(m->length(), k + 8);
+    EXPECT_EQ(m->state(), state);
     EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m));
   }
 }
 
 TEST(Resume, FromAnOlderCopyLosesOnlyWhatCameAfterIt) {
-  Table t(std::make_shared<HighCard>());
-  t.start();
-  const Bytes older = t.alice.match->keep();
-  Counting secret{60}, bobSecret{70};
-  ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1), secret));
-  ASSERT_TRUE(t.bob.match->commit(std::span(&kThree, 1), bobSecret));
-  t.both();
-  const size_t before = t.onTable();
-  t.alice.stored = older; // a backup from before the commit
-  t.alice.die();
-  t.resume(t.alice);
-  t.both();
-  // The match rebuilds as it was, and nothing new is made at an index others built on.
-  EXPECT_EQ(t.onTable(), before);
-  EXPECT_EQ(t.alice.match->length(), t.bob.match->length());
-  EXPECT_EQ(t.alice.match->state(), t.bob.match->state());
-  // The secret committed after the copy is gone: that seat can only give up.
-  EXPECT_EQ(t.alice.match->due(), Due::Reveal);
-  EXPECT_FALSE(t.alice.match->reveal());
-  ASSERT_TRUE(t.alice.match->giveUp());
-  t.both();
-  EXPECT_EQ(*t.bob.match->outcome(), (Outcome{Outcome::Kind::GaveUp, {0}}));
+  // A chance exchange loses nothing: its secrets are derived again. A sealed choice made after the copy is gone: the
+  // device cannot tell its commit from another device's, so it waits, and the person can only give up.
+  for (const bool sealed : {false, true}) {
+    Table t(sealed ? std::shared_ptr<const Rules>(std::make_shared<HighCard>())
+                   : std::make_shared<testing::HighRoll>());
+    t.start();
+    const Bytes older = t.alice.match->keep();
+    const auto choice = sealed ? std::span(&kSeven, 1) : std::span<const uint8_t>{};
+    ASSERT_TRUE(t.alice.match->commit(choice));
+    ASSERT_TRUE(t.bob.match->commit(sealed ? std::span(&kThree, 1) : std::span<const uint8_t>{}));
+    t.both();
+    const size_t before = t.onTable();
+    t.alice.stored = older; // a backup from before the commit
+    t.alice.die();
+    t.resume(t.alice);
+    t.both();
+    // The match rebuilds as it was, and nothing new is made at an index others built on.
+    EXPECT_EQ(t.onTable(), before);
+    EXPECT_EQ(t.alice.match->length(), t.bob.match->length());
+    EXPECT_EQ(t.alice.match->state(), t.bob.match->state());
+    if (!sealed) {
+      ASSERT_EQ(t.alice.match->due(), Due::Reveal);
+      ASSERT_TRUE(t.alice.match->reveal());
+      ASSERT_TRUE(t.bob.match->reveal());
+      t.both();
+      EXPECT_TRUE(t.bob.match->outcome());
+      EXPECT_EQ(t.alice.match->outcome(), t.bob.match->outcome());
+      continue;
+    }
+    EXPECT_EQ(t.alice.match->due(), Due::Nothing);
+    EXPECT_FALSE(t.alice.match->reveal());
+    ASSERT_TRUE(t.alice.match->giveUp());
+    t.both();
+    EXPECT_EQ(*t.bob.match->outcome(), (Outcome{Outcome::Kind::GaveUp, {0}}));
+  }
 }
 
 TEST(Resume, WhatIsKeptStaysSmallWhateverTheMatchesLength) {
@@ -489,18 +481,51 @@ TEST(Resume, WhatIsKeptStaysSmallWhateverTheMatchesLength) {
   EXPECT_EQ(t.alice.match->outcome(), t.bob.match->outcome());
 }
 
+TEST(Resume, ASealedChoiceIsFinishedWithWhicheverSeatCommitsFirst) {
+  // Eighty rounds of high card with equal cards, so the match goes on: each seat's choice is finished with once its
+  // exchange has ended, whether it committed first or second, so every commit is accepted and what is kept stays
+  // small. (A choice recorded under the exchange's first index rather than its commit's was never finished for the
+  // seat that commits second, which was refused at the 65th round.)
+  for (const bool bobFirst : {false, true}) {
+    Table t(std::make_shared<HighCard>());
+    t.start();
+    size_t largest = 0;
+    for (int round = 0; round < 80; ++round) {
+      Phone& first = bobFirst ? t.bob : t.alice;
+      Phone& second = bobFirst ? t.alice : t.bob;
+      ASSERT_TRUE(first.match->commit(std::span(&kSeven, 1))) << "round " << round;
+      t.both();
+      ASSERT_TRUE(second.match->commit(std::span(&kSeven, 1))) << "round " << round;
+      t.both();
+      for (Phone* p : {&first, &second}) {
+        ASSERT_EQ(p->match->due(), Due::Reveal) << "round " << round;
+        ASSERT_TRUE(p->match->reveal());
+        t.both();
+      }
+      for (Phone* p : {&t.alice, &t.bob}) {
+        EXPECT_LE(MatchProbe::sealedChoices(*p->match), 1u) << p->person.value << " in round " << round;
+        largest = std::max(largest, p->match->keep().size());
+      }
+    }
+    EXPECT_FALSE(t.alice.match->outcome());
+    EXPECT_LT(largest, 512u) << (bobFirst ? "Bob" : "Alice") << " committing first";
+  }
+}
+
 TEST(Resume, KeptBytesThatAreNotThisMatchsAreRefusedWhole) {
   Table t(std::make_shared<HighCard>());
   t.start();
+  ASSERT_TRUE(t.alice.match->commit(std::span(&kSeven, 1)));
   const Bytes kept = t.alice.match->keep();
-  ASSERT_TRUE(Match::resume(t.invitation, kept, t.rules, kAlice));
-  Bytes cut(kept.begin(), kept.end() - 1), longer = kept, other = kept, version = kept;
+  ASSERT_TRUE(Match::resume(t.invitation, kept, t.rules, kAlice, testing::seedOf(kAlice)));
+  Bytes cut(kept.begin(), kept.end() - 1), longer = kept, other = kept, older = kept, newer = kept;
   longer.push_back(0);
   other[1] ^= 1; // the match id
-  version[0] = 2;
-  for (const Bytes* b : {&cut, &longer, &other, &version})
-    EXPECT_FALSE(Match::resume(t.invitation, *b, t.rules, kAlice));
-  EXPECT_FALSE(Match::resume(t.invitation, Bytes{}, t.rules, kAlice));
+  older[0] = 1;  // the version before secrets were derived
+  newer[0] = 3;
+  for (const Bytes* b : {&cut, &longer, &other, &older, &newer})
+    EXPECT_FALSE(Match::resume(t.invitation, *b, t.rules, kAlice, testing::seedOf(kAlice)));
+  EXPECT_FALSE(Match::resume(t.invitation, Bytes{}, t.rules, kAlice, testing::seedOf(kAlice)));
 }
 
 } // namespace

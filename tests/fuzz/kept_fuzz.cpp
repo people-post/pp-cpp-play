@@ -6,6 +6,7 @@
 
 #include "play/Match.h"
 #include "play/games/FourInARow.h"
+#include "../people.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -13,39 +14,24 @@
 #include <cstdlib>
 #include <memory>
 
-namespace {
-
-using namespace pp::play;
-
-class Counting final : public RandomSource {
-public:
-  void fill(std::span<uint8_t> out) override {
-    for (uint8_t& b : out)
-      b = next_++;
-  }
-
-private:
-  uint8_t next_ = 1;
-};
-
-} // namespace
-
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
+  using namespace pp::play;
   auto rules = std::make_shared<const games::FourInARow>();
-  Counting random;
-  auto invited = Match::invite(rules, {PlayerId{"alice"}, PlayerId{"bob"}}, PlayerId{"alice"}, {}, random);
+  testing::Counting random{1};
+  auto invited = Match::invite(rules, {testing::kAlice, testing::kBob}, testing::kAlice, {},
+                               testing::seedOf(testing::kAlice), random);
   if (!invited)
     std::abort();
   const Bytes invitation = invited->takeOutbox().front();
   Bytes kept(data, data + size);
   if (kept.size() >= 33)
     std::copy(invited->id().bytes.begin(), invited->id().bytes.end(), kept.begin() + 1);
-  for (const char* self : {"alice", "bob"}) {
-    auto m = Match::resume(invitation, kept, rules, PlayerId{self});
+  for (const PlayerId& self : {testing::kAlice, testing::kBob}) {
+    auto m = Match::resume(invitation, kept, rules, self, testing::seedOf(self));
     if (!m)
       continue;
     const Bytes again = m->keep();
-    auto n = Match::resume(invitation, again, rules, PlayerId{self});
+    auto n = Match::resume(invitation, again, rules, self, testing::seedOf(self));
     if (!n || n->keep() != again)
       std::abort();
   }

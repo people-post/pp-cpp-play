@@ -1,7 +1,8 @@
 # How the kit holds a match
 
 What every player's device does with a match's records, so that all of them hold the same log and the same state
-(pp-specs `programs/play` PL004–PL007). The bytes are in [FORMAT.md](FORMAT.md); this is what is done with them.
+(pp-specs `programs/play` PL004–PL007, PL010–PL012). The bytes are in [FORMAT.md](FORMAT.md); this is what is done with
+them.
 
 ## The parts
 
@@ -9,28 +10,41 @@ What every player's device does with a match's records, so that all of them hold
 |------|--------|------|
 | A match | `play/Match.h` | One match on one device: the invitation, the acceptances, every move received, the log it settles on, the state, and what to send |
 | The rules | `play/Rules.h` | A game, as a set of pure functions (PL006) |
-| The random source | `play/RandomSource.h` | A port: the bytes of every secret this device commits to |
+| The seed | `play/Seed.h` | The person's 32 secret bytes, handed in by the product: every secret of a match is derived from it |
+| The random source | `play/RandomSource.h` | A port: an invitation's nonce, the one thing the kit draws |
 | The carrier | `play/Carrier.h` | A port: sends this device's records to the match's players and keeps them; gives back a match's kept records with the person who sent each. A product binds it; `play/InMemory.h` is a list in memory |
 | A computer player | `play/Computer.h` | Makes whatever its seat has to do (`Match::due`), from the moves the rules list |
 
 A match takes records with their sender from the carrier (`receive`) in any order, as often as they come, and makes
 this device's own moves (`play`, `commit`, `reveal`, `giveUp`, `offerDraw`, `acceptDraw`). Everything a match makes
 for the others to see goes into its outbox; `exchange` hands it to the carrier and the carrier's kept records back.
-`Match::due` says what this device's seat has to do now: accept, play, commit, reveal, or nothing.
+`Match::due` says what this device's seat has to do now: accept, play, commit, reveal, nothing, or that it is stuck
+(§ A seed that no longer opens).
+
+**The seed.** A match is invited to, opened and resumed with the seed of this device's person: 32 secret bytes, the
+same on every device of the person, which the product derives from the account's own key material under a label used
+for play alone, so nothing new is stored or carried between devices (pp-specs PL010). The match holds it in memory
+while it is open; the kit never stores it, sends it, or puts it in what a device keeps. Every secret of the match is
+derived from it ([FORMAT.md](FORMAT.md) § Secrets), so a person's devices at the same place make the same records.
 
 ## Before the first move
 
-- **The invitation** names the game, its rules version and options, the players in seat order, and the inviter's
-  start commitment. A device without those rules cannot hold the match (PL006).
+- **The invitation** names the game, its rules version and options, the players in seat order, the inviter's start
+  commitment, and a nonce the inviting device drew. A device without those rules cannot hold the match (PL006).
+- **Two players.** A match is of two seats: `invite` and `open` refuse more until the fork rule below is decided for
+  more (pp-specs PL011), for two seats together could add changes of seat without a third. The format carries up to
+  eight, so nothing in the bytes changes when it is.
 - **The invitation** counts only when the carrier says it comes from the inviter's person.
-- **An acceptance** is held when the carrier says it comes from its seat's person.
-- **Index 0** is the inviter's start, made once every other seat has accepted: its start secret and the hashes of the
-  acceptances it answers, one per other seat, in seat order. Those are the acceptances that count: the chain fixes
-  them, so no one can swap in another after seeing the inviter's secret. An inviter holding two from one seat (its
-  person accepted on two devices) chooses which to name; this kit names the one with the lower hash, and no one else
-  checks it (FORMAT.md); an acceptance that arrives after index 0 is
-  refused. Who starts is `SHA-256("pp-play-chance-v1" ‖ match ‖ u64 0 ‖ secrets in seat order)`, and the game's first
-  state is made from it, the number of players and the options. The state at index 0 is no bytes.
+- **An acceptance** is held when the carrier says it comes from its seat's person. Its secret is derived from the
+  person's seed, so every device of the person makes the same acceptance.
+- **Index 0** is the inviter's start, made once every other seat has accepted, by any device of the inviter's person:
+  its start secret (derived from the nonce) and the hashes of the acceptances it answers, one per other seat, in seat
+  order. Its devices make the same start. Those are the acceptances that count: the chain fixes them, so no one can
+  swap in another after seeing the inviter's secret. An inviter holding two from one seat (they came from different
+  seeds) chooses which to name; this kit names the one with the lower hash, and no one else checks it (FORMAT.md); an
+  acceptance that arrives after index 0 is refused. Who starts is
+  `SHA-256("pp-play-chance-v1" ‖ match ‖ u64 0 ‖ secrets in seat order)`, and the game's first state is made from it,
+  the number of players and the options. The state at index 0 is no bytes.
 
 ## The log
 
@@ -38,8 +52,8 @@ A match keeps every move it has received or made, and settles the log from them 
 same way on every device, whatever order they came in:
 
 1. Start at index 0 with the state before it.
-2. Among the moves at this index that **fit**, pick one: a move that a fitting move **of another seat** at the next
-   index builds on stands; if none is built on, or more than one, the one with the lowest hash.
+2. Among the moves at this index that **fit**, pick one: if one fits, it; if more, the one with the greatest
+   **weight**, and of equal weights the one with the lowest hash.
 3. Apply it, and go on at the next index. Stop at the first index with no fitting move, or at the end of the match.
 
 A move **fits** at an index when:
@@ -55,6 +69,12 @@ A move **fits** at an index when:
 A move that does not fit where it claims to be is not part of the log and nothing built on it fits; the match
 reports it. A move whose `previous` names a move this device has not received yet is held until it arrives.
 
+A move's **weight** is the most **changes of seat** along any branch of held, fitting moves that starts with it: each
+move after the one before it whose seat is not that one's adds one (pp-specs PL011). A seat cannot add a change of seat
+alone: its own moves, a draw offer included, add none. So a branch both players played on outweighs one late move, and
+the rule depends only on the moves held, not on the order they came in. The rule PL005 first accepted (a move built on
+by another seat stands) is its case of one step.
+
 **Moving twice at one index.** A move of this device's own that was not picked at the log's latest index is made again
 at the next, if it still fits there: a player's two devices, or two seats moving at once in an exchange, resolve this
 way without anyone choosing. A move that lost an earlier index (records that came out of order settled more on top of
@@ -64,19 +84,59 @@ that takes the outbox itself let 64 records wait), `Match::due` asks the player 
 
 **When a move is final.** Until a move of another seat that fits builds on a move, its author can replace it only with
 a move of its own at the same index whose hash is lower: that is the tie rule, not a take-back the kit offers, and
-there is no acknowledgement record.
+there is no acknowledgement record. Once the other seat built on it, the author cannot: its own moves add no change
+of seat to a branch the other seat did not build on.
 
-**Known gap (pp-specs PL005, not decided yet).** Being built on does not yet make a move final. When one seat has two
-fitting moves at an index (a person's two devices, which a product may make commit at once for a chance exchange) and
-another seat builds on the higher-hash one, a later move of that seat built on the lower-hash one (a device that was
-offline, or on purpose) makes both built on, and the lower hash stands: the log from that index is replaced, however
-far the match had gone. A test keeps this behaviour in sight (`tests/resume_test.cpp`,
-`KnownBehaviourALateSecondBuildOnTheLowerOfTwoMovesRewindsTheLog`) until the rule changes.
+**The window that stays** (pp-specs PL011, said plainly). Call the seat that made two moves at an index the forking
+seat. Until it answers on the branch the other seat built on, the other seat decides between the two: it may pick
+either, the one with the higher hash included, by building only on it; were it to build on both, the two weigh the
+same and the lower hash stands. The window is one step long, it closes with that answer, and what is decided between
+are two moves the forking seat made itself. A move the forking seat makes after its own (an offer, giving up) is no
+answer: it adds no change of seat. Once the window is closed, neither seat goes back alone: the other seat cannot
+switch to the move it did not build on (a branch both went on outweighs any move it adds alone to the other), and the
+forking seat cannot switch between its two. If the other seat built on both, its two moves are a fork of its own, and
+the same window applies to them, one index later and the other way round. With derived secrets the window opens only
+when a person really moved on two devices at once.
+
+**Known limit: the window in a chance exchange** (open in pp-specs). PL011's window, the other way round, lets a seat
+that made two moves decide between them once the other seat built on both. For open moves that takes a person moving
+on two devices at once; in a chance exchange a product's devices commit and reveal by themselves, so a seat that does
+not follow the kit can have both of its moves answered without the other person doing anything. Three cases, each
+in `tests/known_limit_test.cpp`:
+
+- **A second commitment, the seat committing first.** A secret is revealed as soon as all have committed, in no fixed
+  order, and a seat's secret is the same on every branch that forks inside the exchange. The seat commits, one device
+  of the other person answers and reveals; the seat now knows that secret, makes a second commitment at the same index
+  whose outcome with it is the one it wants, and gets a second device to answer it. Its own reveal there is a second
+  change of seat, so that branch stands: it sets the outcome.
+- **A second commitment, the seat committing second.** The other person's commitment comes before the fork and binds
+  its secret, so no input to a secret could make it differ between the seat's two commitments. The seat learns it
+  from one device's reveal and sets the outcome the same way.
+- **Two open moves before a chance turn.** Each of the other person's devices answers the exchange on the branch it
+  holds; the secrets differ by branch, so the seat cannot set an outcome, but it sees one on each and reveals on the
+  one it likes: a choice among as many outcomes as devices answered.
+
+All three need the other person on two devices at once, each holding a different one of the seat's two moves first.
+With one device on the other side none can happen: once it answered one move that branch has a change of seat, a
+second move has none, and the device writes down what it made before the carrier gets it, so a restart does not make
+it a second device. No game in this kit has chance after the start, and the start is not exposed (a person's devices
+make one acceptance). Two different chance commitments by one seat after the same move are proof against that seat,
+since every device of a person derives the same one there: a rule ending the match naming it would close the first two
+cases. The third is no proof of anything (a person on two devices can make two open moves honestly); it is narrowed by
+which devices answer a chance turn by themselves. To be decided as one design, with the first game that has chance in
+play, before the format freezes.
+
+A late second build on the lower-hash of two moves no longer replaces the log from that index, as it could under the
+first rule (pp-specs PL005, found building this kit): `tests/resume_test.cpp`,
+`ALateSecondBuildOnTheLowerOfTwoMovesNoLongerRewindsTheLog`.
 
 **What a match holds.** Every move received is held, but within limits ([FORMAT.md](FORMAT.md) § Limits): only from
-its seat's person, not too far past the log, and a few per seat at one index. When something arrives the log is settled
-again from the index before the one it changed (a move at an index can change which move stands at the one before
-it, by the tie rule), not from index 0; the result is the same as settling from index 0, which the tests check.
+its seat's person, not too far past the log, and a few per seat at one index. The held moves form a tree, each under
+the one its `previous` names. When a move arrives, the log is settled again from the fork it hangs from (its
+`previous` walked back to the log), not from index 0: a move on a side branch can change the pick at that fork,
+however far back, and nowhere before it, where it only adds weight to the moves that stand. Weights are worked out
+only where more than one move fits, over the branches below, visiting each held move once. The result is the same as
+settling from index 0, which the tests and the fuzz target check.
 
 **Out of step.** A move that would fit but for its state hash means the players' devices computed different states
 from the same log: a fault in the rules or the kit, not a bad move. It is not on the log, and nothing built on it is;
@@ -94,21 +154,24 @@ The rules say who may move now, and how:
 
 A commitment binds a seat's secret and choice to the match and to the index where the exchange began (its bytes are
 in [FORMAT.md](FORMAT.md) § Values made from secrets); a reveal carries the secret and the choice, and fits only if it
-matches the commitment. A commit that loses the exchange's first index to a move outside the exchange (a draw offer)
-finds the exchange beginning later: it is made again from the same secret and choice, for the index where it now
-begins. A reveal comes only after every seat in the
-exchange has committed. A seat that does not reveal has not moved: the match waits.
+matches the commitment. The secret is derived from the seed, the match, that index, the move before it, the seat and
+the choice (FORMAT.md § Secrets): a person's devices make the same commitment for chance at the same place; the
+secret differs across a fork before the exchange, so one revealed on a branch that lost is not the seat's secret on
+the branch that stands; two different choices never share one. A
+commit that loses the exchange's first index to a move outside the exchange (a draw offer) finds the exchange
+beginning later: it is made again from the same choice, with the secret for the index where it now begins. A reveal
+comes only after every seat in the exchange has committed. A seat that does not reveal has not moved: the match waits.
 
 ## Draws and giving up
 
 These are moves too: each takes the next index, and contends for it with any other move there by the rule above.
 
 - **Giving up** may be made by any seat at any index after the start, whoever is to move: it is the only way on when
-  another seat will not reveal (PL007). What a seat's giving up does to the match is the rules' to say; when they say
-  nothing, the match ends. The rules have no way to say it yet, so today it always ends: the outcome is "gave up" and
-  names the seat that gave up, and no one else wins, however many seats play. (A game for more than two that lets the
-  others play on would get a rules function for it, added when such a game exists; a match always ends under the rules
-  version it started with.)
+  another seat will not reveal (PL007), or when this seat's own secret is out of its reach (§ A seed that no longer
+  opens). What a seat's giving up does to the match is the rules' to say; when they say nothing, the match ends
+  (pp-specs PL012). The rules have no way to say it yet, so it ends: the outcome is "gave up", names the seat that gave
+  up, and no one wins. A rules function for playing on without that seat is added when a game for more than two needs
+  one; a match ends under the rules version it began with, so adding it later breaks nothing.
 - **Offering a draw** may be made by any seat at any index after the start, whoever is to move, when no offer stands.
   It stands until a move that plays, commits or reveals, by anyone: playing on declines it.
 - **Accepting a draw** may be made by any seat but the one that offered, while the offer stands. The match ends drawn
@@ -125,24 +188,22 @@ Two things, each in its own place:
 
 - **The records**, through the carrier: every device of every player rebuilds the match by receiving them all again.
 - **What this device must keep to go on** (`Match::keep`): bytes the product stores beside the match, on this device
-  only. They hold what no record carries:
-  - the inviter's start secret, until index 0 is on the log;
-  - each secret this device committed to and is not finished with (below): the secret, the choice, and the commit
-    moves made from it;
+  only. They hold what no record carries and the seed cannot give again:
+  - each sealed choice this device committed to and is not finished with (below), with the commit moves made from it
+    and their index;
   - the hashes of this device's own moves at the log's latest index, and of those already made again after losing it
     (so a restarted device makes a lost move again exactly as it would have; an own move at an earlier index can no
     longer be made again, so it is not kept);
   - the outbox: records made but not yet handed to the carrier.
 
-  So they stay small whatever the match's length: the secrets still in play, a few hashes, and the outbox.
+  So they stay small whatever the match's length: the sealed choices still in play, a few hashes, and the outbox.
+  They hold no secret: every secret is derived again from the seed. The sealed choices in them are as private as a
+  choice not yet revealed: the product keeps them with the match and never sends them.
 
-  They are as private as the secrets in them: the product keeps them like a key, and never sends them.
-
-**Restarting.** `Match::resume(invitation, kept, rules, self)` opens the match again from the invitation and the kept
-bytes; the carrier's records then come in as on any device (`exchange`), and the match settles to where it was. A
-product exchanges before it lets the player move: until the records are in, the match does not know where it is.
-(A move made earlier does no harm to the secrets, which are never replaced, but it is made against a position the
-others may have moved on from.)
+**Restarting.** `Match::resume(invitation, kept, rules, self, seed)` opens the match again from the invitation and the
+kept bytes; the carrier's records then come in as on any device (`exchange`), and the match settles to where it was. A
+product exchanges before it lets the player move: until the records are in, the match does not know where it is, and
+a move made earlier is made against a position the others may have moved on from.
 
 **Nothing leaves the outbox before the kept bytes that describe it are stored.** A match makes moves of its own
 while it receives (the start at index 0, a move made again, a commitment made again for a later exchange), so the
@@ -152,37 +213,56 @@ itself (`takeOutbox`) follows the same rule: `keep()`, store, then send. Then, f
 it: a device that dies after storing and before sending sends the same records again when it resumes (the carrier
 gives them more than once anyway); a device that dies before storing has made no move anyone saw. **A store can
 fail**: the store answers whether it stored, and when it did not, `exchange` sends nothing more, leaves the outbox as
-it is for the next exchange, and returns the error.
+it is for the next exchange, and returns the error. A record the carrier brings that is still in the outbox (the same
+bytes another device of the person made, or this device's own from before a restart) is carried already, and leaves
+the outbox unsent.
 
-**Secrets are a list, never replaced, and dropped only on the log's evidence.** A reveal finds its secret by the
-commitment on the log, so nothing ties a secret to an index, and a second commitment never overwrites the first. A
-secret goes when the settled log shows for good that it is finished with, in one of two ways:
+**Who reveals.** Any device of the person reveals a chance secret: it derives it again, so chance keeps nothing. A
+sealed choice is revealed only by the device that made it, because the choice exists only there; another device of the
+person waits for it (`Match::due` says nothing). That is the one exception to "any device of the person may move"
+(pp-specs PL010).
 
-- **used**: this device's reveal of it is on the log, its exchange has ended, and a move of another seat stands after
-  it;
-- **unusable**: every commit made from it lost its index for good: it is not to be made again, and the move picked at
-  its index is built on by a fitting move of another seat and has the lower hash, so no record still to come can put
-  the commit there (a build on it would only tie, and the lower hash stands). Another device of the same person
-  committing for the seat in that exchange does this; so does a commit made again that no longer fits. A lost commit
-  with the lower hash is kept: a later build on it would make it stand (the known gap above).
-
-Nothing else drops a secret: a commit made again that does not fit where the match now is (on resume, or after the
-log moved on) keeps its secret while the log may still change. And a reveal that loses its index is made again from
-its own record, so it needs no secret.
+**A sealed choice is kept until its exchange has ended,** on the settled log's evidence: an own reveal stands after
+every commit made from it, in an exchange that has ended, with a move of another seat after it. Either that is the
+choice's own reveal (used), or another device of the person revealed for the seat at a later place (the choice can no
+longer be revealed). Or the match has ended. A commit not received back yet keeps its choice, and so does a commit
+that lost its index while the log may still change.
 
 **An older copy of the kept bytes** (a product restoring a backup) still opens the match, which rebuilds from the
-records as on any device. What the copy lacks is lost and nothing else: a secret committed after it is gone, and that
-seat can then only give up; an own move made after it is no longer known as this device's, so it is not made again
-if it loses its index. The match never makes a different move at an index another seat has built on.
+records as on any device. What the copy lacks is lost and nothing else: a chance secret is derived again, so nothing of
+chance is lost; a sealed choice committed after the copy is gone, and the device cannot tell its commit from another
+device's of the person, so it waits, and the person can only give up; an own move made after the copy is no longer
+known as this device's, so it is not made again if it loses its index. The match never makes a different move at an
+index another seat has built on.
+
+**A seed that no longer opens.** After a change of the account's key the product hands in the seed of the new key and
+keeps no old key material for play. A match uses the seed it began with, so where this seat waits on a secret of its
+own that the new seed does not open (a chance commitment of its seat on the log, a sealed choice this device made, or,
+for the inviter, the start before index 0), `Match::due` says `Stuck`: after the start only giving up goes on; before
+it the match does not start. The kit needs no word from the product for this: a secret it derives that no longer opens
+its own commitment tells it. A match that needs no secret of the person's (all in the open, already started) goes on.
 
 **The kept bytes** are this device's own, not the format's: they never travel, and no other device reads them. They
-start with a version byte (`1`), use the same binary profile as the records (FORMAT.md), and are refused whole when
-they do not decode, name another match, or exceed their limits: 64 secrets with 1 to 8 commit moves each, 64 move
-hashes of each kind, and an outbox of 64 records. Decoding them is a decoder of stored bytes, so it has a fuzz target.
-A match never keeps more than that: it makes no move while 64 records wait in its outbox (the product hands them to
-the carrier first), and no commitment while 64 secrets are in play.
+start with a version byte (`2`; the bytes of earlier releases, which held secrets, are refused), use the same binary
+profile as the records (FORMAT.md), and are refused whole when they do not decode, name another match, or exceed
+their limits: 64 sealed choices with 1 to 8 commit moves each, 64 move hashes of each kind, and an outbox of 64
+records. Decoding them is a decoder of stored bytes, so it has a fuzz target. A match never keeps more than that: it
+makes no move while 64 records wait in its outbox (the product hands them to the carrier first), and no sealed
+commitment while 64 choices are in play.
 
-**Only the device that committed can reveal.** A person's other device rebuilds the match from the records, but not
-the secrets: it can play, offer and accept draws and give up, and in an exchange it waits for the device that
-committed. Secrets are not copied to a person's other devices; that would need a record of its own and keys for it,
-for a rare case, and waits for a real need.
+## Open
+
+- **The window in a chance exchange** (§ The log, known limit): a second commitment sets a chance outcome whichever seat
+  commits first, and two open moves before a chance turn choose among outcomes. Open in pp-specs: a rule on two
+  chance commitments of one seat after the same move, its conditions (the seed checked before committing; what a late
+  proof does to a match that went on or ended), and which devices answer a chance turn by themselves. For the first
+  game with chance in play.
+- **Past the moves held per seat at one index** (FORMAT.md § Limits): which 4 a device holds depends on the order
+  they came in, so honest devices can disagree from that index on. A person acting on several devices out of touch
+  with each other can get there across forks and restarts (the match fuzz target reached 5). The direction to look at,
+  not decided: a rule that picks which 4 are held from the moves themselves rather than their arrival, so devices that
+  saw the same moves hold the same 4. Only one seat's own moves compete for its places, but such a rule must not let a
+  seat push out a move of its own that the other seat already built on, by making more moves that the rule prefers: a
+  fork gives no such undo. A change to what is held is a format change, to settle before the format freezes.
+- **The seed in memory** is plain bytes (`Seed`); it moves to pp-cpp-common's type for secret bytes, wiped when freed,
+  once that exists.

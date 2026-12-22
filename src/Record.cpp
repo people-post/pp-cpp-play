@@ -107,6 +107,7 @@ Roe<Bytes> encode(const Record& record) {
     ar & players;
     ar & inv->inviter;
     ar & inv->start;
+    ar & inv->nonce;
   } else if (const auto* acc = std::get_if<Acceptance>(&record)) {
     ar& static_cast<uint8_t>(Kind::Acceptance);
     ar & acc->match.bytes;
@@ -156,6 +157,7 @@ Roe<Record> decode(std::span<const uint8_t> bytes) {
       ar & players;
       ar & inv.inviter;
       ar & inv.start;
+      ar & inv.nonce;
       for (std::string& p : players) {
         inv.players.push_back(PlayerId{std::move(p)});
       }

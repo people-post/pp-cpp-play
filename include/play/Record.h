@@ -42,11 +42,11 @@ inline constexpr size_t kSealedBytes = kPayloadBytes - kSecretBytes;
 // this many of one seat is refused.
 inline constexpr uint64_t kAheadOfLog = 64;
 inline constexpr size_t kHeldPerSeat = 4;
-// What a device keeps to go on (docs/KIT.md § What a product keeps): at most this many commitments, move hashes of
+// What a device keeps to go on (docs/KIT.md § What a product keeps): at most this many sealed choices, move hashes of
 // each kind, and records in the outbox; a match makes no move past it until the outbox is taken.
 inline constexpr size_t kKeptEntries = 64;
-// Commit moves kept for one secret (a commit made again each time it loses its index).
-inline constexpr size_t kCommitsPerSecret = 8;
+// Commit moves kept for one sealed choice (a commit made again each time it loses its index).
+inline constexpr size_t kCommitsPerChoice = 8;
 } // namespace limit
 
 enum class Action : uint8_t {
@@ -65,13 +65,14 @@ struct Invitation {
   std::vector<PlayerId> players; // in seat order
   Seat inviter = 0;
   Digest start{}; // SHA-256("pp-play-start-v1" ‖ the inviter's start secret)
+  Digest nonce{}; // drawn at random: the inviter's start secret is derived from it (play/Seed.h)
   bool operator==(const Invitation&) const = default;
 };
 
 struct Acceptance {
   MatchId match;
   Seat seat = 0;
-  Digest secret{}; // the accepter's start secret, in the clear
+  Digest secret{}; // the accepter's start secret, in the clear (derived from its seed: play/Seed.h)
   bool operator==(const Acceptance&) const = default;
 };
 

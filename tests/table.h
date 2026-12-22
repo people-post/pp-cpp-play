@@ -2,6 +2,7 @@
 
 // The tests' table: devices, each holding a match, and a carrier between them.
 
+#include "people.h"
 #include "play/Match.h"
 
 #include <gtest/gtest.h>
@@ -12,20 +13,6 @@
 #include <vector>
 
 namespace pp::play::testing {
-
-class Counting : public RandomSource {
-public:
-  explicit Counting(uint8_t first) : next_(first) {}
-  void fill(std::span<uint8_t> out) override {
-    for (uint8_t& b : out)
-      b = next_++;
-  }
-
-private:
-  uint8_t next_;
-};
-
-inline const PlayerId kAlice{"alice"}, kBob{"bob"};
 
 // The carrier: every device's outbox goes to every other device, from that device's person. A test may hold records
 // back and hand them over in any order.
@@ -44,7 +31,7 @@ struct Table {
     devices.push_back(std::make_unique<Device>(Device{person, std::nullopt}));
     Device& d = *devices.back();
     if (!invitation.empty()) {
-      auto m = Match::open(invitation, kAlice, r ? r : rules, person);
+      auto m = Match::open(invitation, kAlice, r ? r : rules, person, seedOf(person));
       EXPECT_TRUE(m) << m.error().message;
       d.match.emplace(std::move(*m));
     }
@@ -72,21 +59,21 @@ struct Table {
   }
 };
 
-// Alice invites Bob to a match of `rules`; Bob accepts; Alice starts. Who starts comes from their secrets.
-inline Table aStartedMatch(std::shared_ptr<const Rules> rules) {
+// Alice invites Bob to a match of `rules`; Bob accepts; Alice starts. Who starts comes from their secrets, so from the
+// invitation's nonce (`nonce` is its first byte) and their seeds.
+inline Table aStartedMatch(std::shared_ptr<const Rules> rules, uint8_t nonce = 1) {
   Table t;
   t.rules = std::move(rules);
-  Counting random{1};
+  Counting random{nonce};
   auto alice = std::make_unique<Device>(Device{kAlice, std::nullopt});
-  auto m = Match::invite(t.rules, {kAlice, kBob}, kAlice, {}, random);
+  auto m = Match::invite(t.rules, {kAlice, kBob}, kAlice, {}, seedOf(kAlice), random);
   EXPECT_TRUE(m);
   alice->match.emplace(std::move(*m));
   t.devices.push_back(std::move(alice));
   t.invitation = t.devices[0]->match->takeOutbox().front();
   t.sent.emplace_back(kAlice, t.invitation);
   t.add(kBob);
-  Counting bobRandom{100};
-  EXPECT_TRUE(t.devices[1]->match->accept(bobRandom));
+  EXPECT_TRUE(t.devices[1]->match->accept());
   t.deliver();
   return t;
 }

@@ -24,10 +24,10 @@ struct Screen {
 
   explicit Screen(uint8_t seed) {
     testing::Counting random{seed};
-    alice.emplace(std::move(*Match::invite(rules, {kAlice, kBob}, kAlice, {}, random)));
+    alice.emplace(std::move(*Match::invite(rules, {kAlice, kBob}, kAlice, {}, testing::seedOf(kAlice), random)));
     exchange(*alice, *aliceCarrier);
     const Carried invitation = aliceCarrier->kept(alice->id()).front();
-    bob.emplace(std::move(*Match::open(invitation.record, invitation.from, rules, kBob)));
+    bob.emplace(std::move(*Match::open(invitation.record, invitation.from, rules, kBob, testing::seedOf(kBob))));
   }
   // Each device takes what the table has and sends what it makes, until both have seen everything: what one sends
   // in answer (the inviter's start) reaches the other on its next turn round.
@@ -41,8 +41,7 @@ struct Screen {
 
 TEST(InMemory, TwoPeopleAtOneScreen) {
   Screen s{1};
-  testing::Counting random{9};
-  ASSERT_TRUE(s.bob->accept(random));
+  ASSERT_TRUE(s.bob->accept());
   s.both();
   ASSERT_TRUE(s.alice->started() && s.bob->started());
   // Each, in turn, takes the rightmost column with room.
@@ -107,7 +106,7 @@ TEST(InMemory, ADeviceThatComesLaterRebuildsTheMatchFromTheTable) {
   }
   // Bob's phone, later: everything the table keeps, in the order it keeps it.
   const auto kept = s.bobCarrier->kept(s.alice->id());
-  auto phone = Match::open(kept.front().record, kept.front().from, s.rules, kBob);
+  auto phone = Match::open(kept.front().record, kept.front().from, s.rules, kBob, testing::seedOf(kBob));
   ASSERT_TRUE(phone);
   auto carrier = s.table.carrierFor(kBob);
   exchange(*phone, *carrier);
@@ -152,7 +151,7 @@ TEST(InMemory, AnExchangeEndsWhenTheTableKeepsRecordsTheMatchRefuses) {
     table.carrierFor(done.invitation().players[idle])->send(done.id(), *encode(extra));
   }
 
-  auto device = Match::open(played.sent.front().second, kAlice, played.rules, kBob);
+  auto device = Match::open(played.sent.front().second, kAlice, played.rules, kBob, testing::seedOf(kBob));
   ASSERT_TRUE(device);
   auto carrier = table.carrierFor(kBob);
   exchange(*device, *carrier); // returns
