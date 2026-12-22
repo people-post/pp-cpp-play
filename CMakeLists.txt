@@ -54,6 +54,7 @@ endfunction()
 add_library(pp_play STATIC
   src/Hash.cpp
   src/Match.cpp
+  src/games/FourInARow.cpp
   src/Record.cpp)
 add_library(pp::play ALIAS pp_play)
 target_include_directories(pp_play PUBLIC
@@ -94,6 +95,7 @@ if(PP_PLAY_BUILD_TESTS)
   endif()
   add_executable(pp_play_test
     tests/exchange_test.cpp
+    tests/four_in_a_row_test.cpp
     tests/hash_test.cpp
     tests/match_test.cpp
     tests/record_test.cpp)
