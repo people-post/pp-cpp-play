@@ -69,6 +69,9 @@ Roe<Match> Match::invite(std::shared_ptr<const Rules> rules, std::vector<PlayerI
   if (!rules || at == players.end()) {
     return Error("the inviter must be one of the players");
   }
+  if (auto first = rules->start(players.size(), options, Digest{}); !first) {
+    return first.error();
+  }
   Digest secret{};
   random.fill(secret);
   Invitation inv;
@@ -106,6 +109,9 @@ Roe<Match> Match::open(std::span<const uint8_t> invitation, const PlayerId& from
   }
   if (std::find(inv->players.begin(), inv->players.end(), self) == inv->players.end()) {
     return Error("this device's player is not one of the match's");
+  }
+  if (auto first = rules->start(inv->players.size(), inv->options, Digest{}); !first) {
+    return first.error();
   }
   return Match(std::move(rules), *inv, matchIdOf(invitation), std::move(self));
 }
@@ -230,7 +236,8 @@ Match::Position Match::apply(const Held& m, const Position& at) const {
       }
     }
     auto first = rules_->start(invitation_.players.size(), invitation_.options, chanceOf(id_, 0, secrets));
-    // Options the game refuses: nothing can be played, and the only way on is to give up.
+    // invite() and open() checked that the game takes the players and options; a game whose start fails for this
+    // chance alone breaks Rules::start's contract, and the match ends drawn there rather than hold no state.
     next.state = first ? std::move(*first) : Bytes{};
     if (!first) {
       next.outcome = Outcome{Outcome::Kind::Drawn, {}};
@@ -332,7 +339,7 @@ void Match::settle() {
         }
       }
     }
-    const auto& among = builtOn.size() == 1 ? builtOn : (builtOn.empty() ? fitting : builtOn);
+    const auto& among = builtOn.empty() ? fitting : builtOn;
     const Held* pick = *std::min_element(among.begin(), among.end(), [](const Held* a, const Held* b) {
       return moveHashOf(a->bytes) < moveHashOf(b->bytes);
     });
@@ -368,7 +375,10 @@ Receipt Match::add(const PlayerId& from, Bytes bytes, Move move) {
   const uint64_t index = m.move.index;
   const bool firstMove = index == 0 && m.move.previous == MoveHash{id_.bytes};
   if (firstMove || (index > 0 && index <= log_.size() && log_[index - 1] == m.move.previous)) {
-    return fits(m, index, positionAt(index)) == Fit::Yes ? Receipt::Kept : Receipt::Refused;
+    if (fits(m, index, positionAt(index)) == Fit::Yes)
+      return Receipt::Kept;
+    // A start that names an acceptance not received yet waits for it.
+    return firstMove && awaitsAcceptance(m.move) ? Receipt::Held : Receipt::Refused;
   }
   // Walk back through the moves it follows: reaching the log, it is on a side branch (kept); reaching a move not
   // received yet, it waits for it (held).
@@ -384,6 +394,23 @@ Receipt Match::add(const PlayerId& from, Bytes bytes, Move move) {
     previous = prev->second.at(previous).move.previous;
   }
   return previous == MoveHash{id_.bytes} ? Receipt::Kept : Receipt::Refused;
+}
+
+bool Match::awaitsAcceptance(const Move& start) const {
+  const size_t players = invitation_.players.size();
+  if (start.seat != invitation_.inviter || start.action != Action::Reveal || start.payload.size() != 32 * players ||
+      startCommitment(digestFrom(start.payload)) != invitation_.start) {
+    return false;
+  }
+  size_t at32 = 32;
+  for (Seat s = 0; s < players; ++s) {
+    if (s == invitation_.inviter)
+      continue;
+    if (!acceptanceFor(s, digestFrom(std::span(start.payload).subspan(at32, 32))))
+      return true;
+    at32 += 32;
+  }
+  return false;
 }
 
 Match::Position Match::positionAt(uint64_t index) const {
@@ -409,6 +436,10 @@ Receipt Match::receive(const PlayerId& from, std::span<const uint8_t> bytes) {
     const Digest hash = acceptanceHashOf(bytes);
     if (acceptanceFor(acc->seat, hash))
       return Receipt::Duplicate;
+    if (const auto held = acceptances_.find(acc->seat);
+        held != acceptances_.end() && held->second.size() >= limit::kHeldPerSeat) {
+      return Receipt::Refused;
+    }
     // After the start, only the acceptances index 0 names count: another is refused (docs/FORMAT.md).
     if (started())
       return Receipt::Refused;
@@ -423,6 +454,18 @@ Receipt Match::receive(const PlayerId& from, std::span<const uint8_t> bytes) {
   auto& move = std::get<Move>(*record);
   if (move.match != id_)
     return Receipt::OtherMatch;
+  // Only the seat's own person moves for it, and what a match holds off its log is bounded (docs/FORMAT.md § Limits).
+  if (move.seat >= invitation_.players.size() || invitation_.players[move.seat] != from ||
+      move.index > log_.size() + limit::kAheadOfLog) {
+    return Receipt::Refused;
+  }
+  if (const auto bucket = moves_.find(move.index); bucket != moves_.end()) {
+    const MoveHash hash = moveHashOf(bytes);
+    const auto ofSeat = std::count_if(bucket->second.begin(), bucket->second.end(),
+                                      [&](const auto& held) { return held.second.move.seat == move.seat; });
+    if (!bucket->second.contains(hash) && static_cast<size_t>(ofSeat) >= limit::kHeldPerSeat)
+      return Receipt::Refused;
+  }
   const Receipt r = add(from, Bytes(bytes.begin(), bytes.end()), std::move(move));
   resendLost();
   return r;
@@ -482,6 +525,21 @@ void Match::resendLost() {
     if (!own_.contains(hash) || hash == log_[last] || resent_.contains(hash))
       continue;
     resent_.insert(hash);
+    if (m.move.action == Action::Commit) {
+      // A commitment names the index its exchange began at. A commit that lost the exchange's first index to a move
+      // outside the exchange (a draw offer) finds it beginning later: commit again to the same secret and choice
+      // against the exchange as the log has it now.
+      for (auto it = committed_.begin(); it != committed_.end(); ++it) {
+        const Digest c = commitmentOf(id_, it->first, self_, it->second.first, it->second.second);
+        if (std::equal(c.begin(), c.end(), m.move.payload.begin(), m.move.payload.end())) {
+          const auto kept = std::move(it->second);
+          committed_.erase(it);
+          (void)commitWith(kept.first, kept.second);
+          return;
+        }
+      }
+      return;
+    }
     (void)make(m.move.action, m.move.payload);
     return;
   }
@@ -509,14 +567,18 @@ Roe<void> Match::play(std::span<const uint8_t> move) {
 }
 
 Roe<void> Match::commit(std::span<const uint8_t> choice, RandomSource& random) {
-  const uint64_t exchange = position_.exchange ? position_.exchange->begun : log_.size();
   Digest secret{};
   random.fill(secret);
+  return commitWith(secret, Bytes(choice.begin(), choice.end()));
+}
+
+Roe<void> Match::commitWith(const Digest& secret, Bytes choice) {
+  const uint64_t exchange = position_.exchange ? position_.exchange->begun : log_.size();
   const Digest c = commitmentOf(id_, exchange, self_, secret, choice);
   if (auto r = make(Action::Commit, Bytes(c.begin(), c.end())); !r) {
     return r;
   }
-  committed_[exchange] = {secret, Bytes(choice.begin(), choice.end())};
+  committed_[exchange] = {secret, std::move(choice)};
   return {};
 }
 

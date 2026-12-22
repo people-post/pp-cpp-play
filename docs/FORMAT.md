@@ -85,6 +85,9 @@ from one seat names the one with the lower hash; after it, another acceptance fr
 is the inviter's start secret, then the hashes of the acceptances it answers, one per other seat, in seat order
 (32 bytes each). It fits only if the secret matches the invitation's `start` and each hash is that of an acceptance
 of that seat received with that seat's person as its sender. So the chain fixes which acceptances count.
+When the inviter holds two acceptances of one seat (its person accepted on two devices), which it names is the
+inviter's choice: this kit names the one with the lower hash, but a receiver may not hold both and does not check it.
+It can only cost the person who accepted twice, and only in who starts.
 
 ## Values made from secrets
 
@@ -118,3 +121,16 @@ is no bytes, so its hash is `SHA-256("pp-play-state-v1" ‖ u64 0)`. A move whos
 | a move's `payload` | 1024 bytes |
 | a reveal's sealed payload | 992 bytes |
 | `rules` | 1 or more |
+
+What a device holds of a match besides its log is bounded too, so that no one can make it hold moves without end:
+
+| What a match holds | Limit |
+|--------------------|-------|
+| who sends a move | only the person of the move's seat; a move from anyone else is refused |
+| how far ahead | a move's `index` at most 64 past the log's length; one further is refused for now, and the carrier brings it again once the log has caught up |
+| one seat at one index | 4 moves held (a person's devices, and a move made again after losing its index); a further different one is refused |
+| acceptances of one seat | 4 held; a further different one is refused |
+
+No honest seat comes near these. A seat that makes more than 4 moves at one index is misbehaving: which 4 a device
+holds then depends on the order they came in, so devices may settle differently from that index on, and the match that
+seat plays in may stall there; the devices themselves hold no more than the limits.

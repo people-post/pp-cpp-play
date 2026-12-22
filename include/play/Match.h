@@ -6,6 +6,7 @@
 
 #include "common/Error.h"
 #include "play/Hash.h"
+#include "play/RandomSource.h"
 #include "play/Record.h"
 #include "play/Rules.h"
 
@@ -121,9 +122,11 @@ private:
   Position positionAt(uint64_t index) const;
   Receipt add(const PlayerId& from, Bytes bytes, Move move);
   Roe<void> make(Action action, Bytes payload);
+  Roe<void> commitWith(const Digest& secret, Bytes choice);
   void resendLost();
   void startIfReady();
   const Acceptance* acceptanceFor(Seat seat, const Digest& hash) const;
+  bool awaitsAcceptance(const Move& start) const;
 
   std::shared_ptr<const Rules> rules_;
   Invitation invitation_;

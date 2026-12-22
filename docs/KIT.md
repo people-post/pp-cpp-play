@@ -27,7 +27,8 @@ for the others to see goes into its outbox; `exchange` hands it to the carrier a
 - **Index 0** is the inviter's start, made once every other seat has accepted: its start secret and the hashes of the
   acceptances it answers, one per other seat, in seat order. Those are the acceptances that count: the chain fixes
   them, so no one can swap in another after seeing the inviter's secret. An inviter holding two from one seat (its
-  person accepted on two devices) names the one with the lower hash; an acceptance that arrives after index 0 is
+  person accepted on two devices) chooses which to name; this kit names the one with the lower hash, and no one else
+  checks it (FORMAT.md); an acceptance that arrives after index 0 is
   refused. Who starts is `SHA-256("pp-play-chance-v1" ‖ match ‖ u64 0 ‖ secrets in seat order)`, and the game's first
   state is made from it, the number of players and the options. The state at index 0 is no bytes.
 
@@ -54,12 +55,22 @@ A move **fits** at an index when:
 A move that does not fit where it claims to be is not part of the log and nothing built on it fits; the match
 reports it. A move whose `previous` names a move this device has not received yet is held until it arrives.
 
-**Moving twice at one index.** A move of this device's own that was not picked is made again at the next index, if it
-still fits there: a player's two devices, or two seats moving at once in an exchange, resolve this way without
-anyone choosing.
+**Moving twice at one index.** A move of this device's own that was not picked at the log's latest index is made again
+at the next, if it still fits there: a player's two devices, or two seats moving at once in an exchange, resolve this
+way without anyone choosing. A move that lost an earlier index (records that came out of order settled more on top of
+it first) is not made again: it may no longer be what the player meant, and `Match::due` asks for a move again.
+
+**When a move is final.** A move is final once a move of another seat that fits builds on it. Before that, its author
+can replace it only with a move of its own at the same index whose hash is lower: that is the tie rule, not a take-back
+the kit offers, and there is no acknowledgement record.
+
+**What a match holds.** Every move received is held, but within limits ([FORMAT.md](FORMAT.md) § Limits): only from
+its seat's person, not too far past the log, and a few per seat at one index. The log is settled again from index 0
+each time something arrives, so a device rebuilding a match from n records does work that grows with n².
 
 **Out of step.** A move that would fit but for its state hash means the players' devices computed different states
-from the same log: a fault in the rules or the kit, not a bad move. The match stops at it and reports it.
+from the same log: a fault in the rules or the kit, not a bad move. It is not on the log, and nothing built on it is;
+the match reports it (`Match::outOfStep`). Another move at that index that fits may still be picked.
 
 ## Turns
 
@@ -71,8 +82,11 @@ The rules say who may move now, and how:
 | sealed | every seat named | each commits to its choice, then, once all have committed, each reveals it; the choices are applied in seat order |
 | chance | every seat named | each commits to a secret, then reveals it; the value is the hash of the secrets in seat order, given to the rules |
 
-A commitment is `SHA-256("pp-play-commit-v1" ‖ match ‖ seat ‖ secret ‖ choice)` (FORMAT.md); a reveal carries the
-secret and the choice, and fits only if it matches the commitment. A reveal comes only after every seat in the
+A commitment binds a seat's secret and choice to the match and to the index where the exchange began (its bytes are
+in [FORMAT.md](FORMAT.md) § Values made from secrets); a reveal carries the secret and the choice, and fits only if it
+matches the commitment. A commit that loses the exchange's first index to a move outside the exchange (a draw offer)
+finds the exchange beginning later: it is made again from the same secret and choice, for the index where it now
+begins. A reveal comes only after every seat in the
 exchange has committed. A seat that does not reveal has not moved: the match waits.
 
 ## Draws and giving up
@@ -96,5 +110,10 @@ when a draw is agreed. Nothing fits after the end.
 ## What a product keeps
 
 The records, through the carrier: a new device rebuilds the match by receiving them all again. The secrets this
-device committed to: a match cannot reveal a secret it lost, and its seat can then only give up. How a product keeps
-them beside the match is not built yet.
+device committed to: a match cannot reveal a secret it lost, and its seat can then only give up.
+
+**Open (not built yet).** Only the device that committed can reveal: a person's other device rebuilds the match from
+the records, but not the secret, and waits for the device that has it. And today a match does not survive its device
+restarting between a commit and its reveal, nor an inviter's device restarting before index 0 (it holds the start
+secret). The kit does not yet give what must be kept to go on, nor open a match again from it: that is the first
+thing a product's restart needs from the kit, and nothing should be built that assumes it.

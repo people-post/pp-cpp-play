@@ -54,7 +54,8 @@ public:
   virtual size_t maxStateBytes() const = 0;
 
   /** The first state, from the number of players, the invitation's options and who starts (a 32-byte value no seat
-   *  chose). An error when the options are not the game's. */
+   *  chose). An error when the number of players or the options are not the game's, and only then: whether a start
+   *  succeeds must not depend on the chance, since a match checks it before anyone moves (docs/KIT.md). */
   virtual Roe<Bytes> start(size_t players, std::span<const uint8_t> options, const Digest& chance) const = 0;
   /** Who may move in `state`, and how. */
   virtual Turn turn(std::span<const uint8_t> state) const = 0;
@@ -69,14 +70,6 @@ public:
   /** The moves `seat` may play in `state`, when the game can list them (a hint, a computer player); empty when it
    *  cannot. */
   virtual std::vector<Bytes> moves(std::span<const uint8_t> state, Seat seat) const;
-};
-
-/** The bytes of the secrets this device commits to (docs/KIT.md): a port the product binds to a source of random
- *  bytes fit for secrets. The kit never asks the system itself. */
-class RandomSource {
-public:
-  virtual ~RandomSource() = default;
-  virtual void fill(std::span<uint8_t> out) = 0;
 };
 
 } // namespace pp::play

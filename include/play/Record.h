@@ -37,6 +37,11 @@ inline constexpr size_t kPlayerIdBytes = 128;
 inline constexpr size_t kPayloadBytes = 1024;
 inline constexpr size_t kSecretBytes = 32;
 inline constexpr size_t kSealedBytes = kPayloadBytes - kSecretBytes;
+// What a match holds besides its log (docs/FORMAT.md § Limits): a move more than this past the log's head is refused for
+// now (the carrier brings it again), and so is one past this many held of one seat at one index; an acceptance past
+// this many of one seat is refused.
+inline constexpr uint64_t kAheadOfLog = 64;
+inline constexpr size_t kHeldPerSeat = 4;
 } // namespace limit
 
 enum class Action : uint8_t {

@@ -6,6 +6,7 @@
 // wins.
 
 #include "play/Match.h"
+#include "play/games/FourInARow.h"
 #include "table.h"
 
 #include <gtest/gtest.h>
@@ -303,6 +304,97 @@ TEST(Match, DevicesThatComputeDifferentlyAreOutOfStep) {
   EXPECT_TRUE(odd.match->outOfStep());
   EXPECT_LT(odd.match->length(), matchOf(t, 0).length());
   EXPECT_FALSE(matchOf(t, 0).outOfStep());
+}
+
+// What a match holds off its log is bounded (docs/FORMAT.md § Limits).
+
+// A device of `person`, opened afresh and given every record sent so far.
+Match aDeviceOf(const Table& t, const PlayerId& person) {
+  auto m = Match::open(t.invitation, kAlice, t.rules, person);
+  EXPECT_TRUE(m);
+  for (const auto& [from, bytes] : t.sent)
+    m->receive(from, bytes);
+  return std::move(*m);
+}
+
+TEST(Match, OneSeatsMovesHeldAtOneIndexAreBounded) {
+  Table t = testing::aStartedMatch(std::make_shared<games::FourInARow>());
+  const Seat seat = matchOf(t, 0).turn().seats.at(0);
+  const PlayerId person = matchOf(t, 0).invitation().players[seat];
+  Match& other = matchOf(t, seat == matchOf(t, 0).self() ? 1 : 0);
+  // The mover's person on one device more than the limit, each playing another column at the same index.
+  std::vector<Bytes> moves;
+  for (uint8_t column = 0; column <= limit::kHeldPerSeat; ++column) {
+    Match device = aDeviceOf(t, person);
+    ASSERT_TRUE(device.play(std::span(&column, 1)));
+    moves.push_back(device.takeOutbox().back());
+  }
+  for (size_t i = 0; i < limit::kHeldPerSeat; ++i)
+    EXPECT_NE(other.receive(person, moves[i]), Receipt::Refused) << "move " << i;
+  EXPECT_EQ(other.receive(person, moves.back()), Receipt::Refused);
+  EXPECT_EQ(other.receive(person, moves.front()), Receipt::Duplicate);
+  EXPECT_EQ(other.length(), matchOf(t, seat == matchOf(t, 0).self() ? 0 : 1).length() + 1);
+}
+
+TEST(Match, AMoveTooFarPastTheLogOrFromSomeoneNotPlayingIsRefused) {
+  Table t = aStartedMatch();
+  Match& alice = matchOf(t, 0);
+  Move far;
+  far.match = alice.id();
+  far.seat = 1;
+  far.action = Action::GiveUp;
+  far.index = alice.length() + limit::kAheadOfLog;
+  EXPECT_EQ(alice.receive(kBob, *encode(far)), Receipt::Held);
+  far.index += 1;
+  EXPECT_EQ(alice.receive(kBob, *encode(far)), Receipt::Refused);
+  // Someone who is not playing (watching the conversation the match is carried in) is refused at any index.
+  far.index = alice.length() + 1;
+  EXPECT_EQ(alice.receive(PlayerId{"carol"}, *encode(far)), Receipt::Refused);
+}
+
+TEST(Match, OneSeatsAcceptancesHeldAreBounded) {
+  auto rules = std::make_shared<CountToTen>();
+  Counting random{1};
+  auto alice = Match::invite(rules, {kAlice, kBob}, kAlice, {}, random);
+  ASSERT_TRUE(alice);
+  const Bytes invitation = alice->takeOutbox().front();
+  // One of Bob's devices holds the acceptances of his others: it never starts the match, so all would be held.
+  auto holder = Match::open(invitation, kAlice, rules, kBob);
+  ASSERT_TRUE(holder);
+  for (size_t i = 0; i <= limit::kHeldPerSeat; ++i) {
+    auto device = Match::open(invitation, kAlice, rules, kBob);
+    Counting secret{static_cast<uint8_t>(10 + i)};
+    ASSERT_TRUE(device->accept(secret));
+    EXPECT_EQ(holder->receive(kBob, device->takeOutbox().front()),
+              i < limit::kHeldPerSeat ? Receipt::Taken : Receipt::Refused)
+        << "acceptance " << i;
+  }
+}
+
+TEST(Match, AStartBeforeTheAcceptanceItNamesIsHeld) {
+  Table t = aStartedMatch();
+  ASSERT_EQ(t.sent.size(), 3u); // the invitation, Bob's acceptance, Alice's start
+  ASSERT_EQ(t.sent[1].first, kBob);
+  auto m = Match::open(t.invitation, kAlice, t.rules, kBob);
+  ASSERT_TRUE(m);
+  EXPECT_EQ(m->receive(kAlice, t.sent[2].second), Receipt::Held);
+  EXPECT_FALSE(m->started());
+  EXPECT_EQ(m->receive(kBob, t.sent[1].second), Receipt::Taken);
+  EXPECT_TRUE(m->started());
+}
+
+TEST(Match, OptionsTheGameRefusesMakeNoMatch) {
+  auto rules = std::make_shared<CountToTen>();
+  Counting random{1};
+  EXPECT_FALSE(Match::invite(rules, {kAlice, kBob}, kAlice, Bytes{1}, random));
+  // Such an invitation made by hand does not open either.
+  Invitation inv;
+  inv.game = "count-to-ten";
+  inv.rules = 1;
+  inv.options = {1};
+  inv.players = {kAlice, kBob};
+  inv.inviter = 0;
+  EXPECT_FALSE(Match::open(*encode(inv), kAlice, rules, kBob));
 }
 
 } // namespace

@@ -119,6 +119,39 @@ TEST(Exchange, CommitmentsMadeAtOnceSettleAndTheOneThatLostIsMadeAgain) {
   }
 }
 
+TEST(Exchange, ACommitThatLostTheExchangesFirstIndexToADrawOfferIsMadeAgainForTheExchangeAsItBegins) {
+  // Alice commits as the exchange's first move while Bob offers a draw at the same index, and the offer wins it (the
+  // lower hash; a secret is found that makes it so). Alice's commit is made again at the next index, where the
+  // exchange now begins: a commitment names that index, so it is made again for it, not copied.
+  const uint8_t seven = 7, three = 3;
+  for (uint8_t seed = 1;; ++seed) {
+    ASSERT_LT(seed, 64) << "no secret found that loses to the draw offer";
+    Table t = testing::aStartedMatch(std::make_shared<HighCard>());
+    testing::Counting random{seed};
+    ASSERT_TRUE(matchOf(t, 0).commit(std::span(&seven, 1), random));
+    ASSERT_TRUE(matchOf(t, 1).offerDraw());
+    const Bytes commit = matchOf(t, 0).takeOutbox().front();
+    const Bytes offer = matchOf(t, 1).takeOutbox().front();
+    if (!(moveHashOf(offer) < moveHashOf(commit)))
+      continue;
+    matchOf(t, 0).receive(kBob, offer);
+    matchOf(t, 1).receive(kAlice, commit);
+    t.deliver();
+    // The offer stands at the index; Alice's commit follows it and declines it.
+    for (size_t i = 0; i < 2; ++i)
+      EXPECT_FALSE(matchOf(t, i).drawOffer()) << "device " << i;
+    testing::Counting bobRandom{200};
+    ASSERT_TRUE(matchOf(t, 1).commit(std::span(&three, 1), bobRandom));
+    t.deliver();
+    ASSERT_TRUE(matchOf(t, 0).reveal());
+    ASSERT_TRUE(matchOf(t, 1).reveal());
+    t.deliver();
+    for (size_t i = 0; i < 2; ++i)
+      EXPECT_EQ(matchOf(t, i).state(), (Bytes{10, 10, 1, 0})) << "device " << i;
+    return;
+  }
+}
+
 TEST(Exchange, AWholeSealedGameEndsTheSameEverywhere) {
   Table t = testing::aStartedMatch(std::make_shared<HighCard>());
   testing::Counting random{70};
