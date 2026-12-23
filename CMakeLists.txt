@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 # C as well as C++: pp-cpp-crypto builds C libraries (its docs/BUILD.md).
-project(pp-cpp-play VERSION 0.4.0 LANGUAGES C CXX)
+project(pp-cpp-play VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -114,6 +114,6 @@ if(PP_PLAY_BUILD_TESTS)
   target_link_libraries(pp_play_test PRIVATE GTest::gtest GTest::gtest_main pp_play pp_crypto)
   pp_play_apply_warnings(pp_play_test)
   include(GoogleTest)
-  gtest_discover_tests(pp_play_test DISCOVERY_TIMEOUT 60)
+  gtest_discover_tests(pp_play_test DISCOVERY_TIMEOUT 60 DISCOVERY_MODE PRE_TEST)
   add_subdirectory(tests/fuzz)
 endif()

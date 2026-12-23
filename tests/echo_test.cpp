@@ -434,6 +434,61 @@ TEST(Echo, APickerThatCommitsAgainAfterTheGuessesAreRevealedGainsNothing) {
   EXPECT_EQ(orders.size(), 2u) << "the second step both lower and higher";
 }
 
+TEST(Echo, ASeatThatGivesUpIsNotAmongTheWinners) {
+  // Of the other seats, those with the most points win (pp-specs PL015). Points after round 0 with three seats: seats 0 and 1
+  // one each, seat 2 none.
+  const Echo echo;
+  const Bytes after = chosen(sealedRound(3), {2, 2, 0});
+  ASSERT_EQ(pointsOf(after), (std::vector<uint8_t>{1, 1, 0}));
+  const std::vector<HeldMove> none;
+  EXPECT_EQ(echo.ending(after, none), wonBy({0, 1}));
+  // A seat in the lead cannot end the match alone to win it.
+  EXPECT_EQ(echo.gaveUp(after, 0, none), wonBy({1}));
+  // A trailing seat that quits leaves the others' result as it was.
+  EXPECT_EQ(echo.gaveUp(after, 2, none), wonBy({0, 1}));
+  // All level: an ending is a draw; a give-up hands the others the match.
+  const Bytes level = chosen(sealedRound(3), {2, 2, 2});
+  EXPECT_EQ(echo.ending(level, none), (Outcome{Outcome::Kind::Drawn, {}}));
+  EXPECT_EQ(echo.gaveUp(level, 1, none), wonBy({0, 2}));
+  // The open round still scores from the reveals held, the giver's included.
+  const Bytes sealed = sealedRound(4);
+  EXPECT_EQ(echo.gaveUp(sealed, 1, std::vector{revealOf(0, 2), revealOf(1, 2), revealOf(2, 0)}), wonBy({0}))
+      << "the picker scores and gave up: the setter wins";
+}
+
+TEST(Echo, ThePickerLeftAloneClosesTheMatchByGivingUp) {
+  // Three seats, both guessers gone after round 0 scored the setter and the picker; in round 1 the picker alone cannot
+  // end the match (an ending needs two), so it gives up, and round 0's points stand.
+  DoubledRound d({2, 2, 0});
+  ASSERT_TRUE(d.t.seat[d.v.picker].giveUp());
+  d.t.deliver();
+  for (Match& m : d.t.seat)
+    EXPECT_EQ(m.outcome(), wonBy({d.firstSetter, d.firstPicker}));
+}
+
+TEST(Echo, AGiveUpAndAnEndingAtOneIndexScoreTheGiveUp) {
+  // Round 1, by role picker 2, the next seat 2, the setter 0. The setter (round 0's picker, one point) gives up
+  // before hearing the others, who reveal and end at the same index. The open round scores from their reveals: the
+  // next seat right, the setter with no reveal wrong, so the picker and the setter score, and the setter leads with
+  // two points. The give-up counts, in either order: of the other seats, level on one point each, both win.
+  DoubledRound d({2, 2, 0});
+  const Seat giver = d.v.setter;
+  ASSERT_EQ(giver, d.firstPicker);
+  ASSERT_TRUE(d.t.seat[giver].giveUp());
+  std::vector<size_t> others;
+  for (Seat k = 0; k < 3; ++k) {
+    if (k == giver)
+      continue;
+    others.push_back(k);
+    ASSERT_TRUE(d.t.seat[k].reveal());
+    ASSERT_TRUE(d.t.seat[k].end());
+  }
+  d.t.deliver(others);
+  d.t.deliver();
+  for (Match& m : d.t.seat)
+    EXPECT_EQ(m.outcome(), wonBy({d.v.picker, d.firstSetter})) << "an ending alone would have the setter win";
+}
+
 TEST(Echo, AGuesserThatCommitsAgainAfterTheRevealsCountsAsWrong) {
   // Round 1: every seat chooses 2, so honestly all are right and nobody scores. The picker and the setter reveal; the
   // third seat, having seen them, commits again. It counts as wrong: one of two right, so the picker and the setter

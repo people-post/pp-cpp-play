@@ -148,16 +148,38 @@ void nextRound(State& s, std::optional<uint8_t> truth, const std::array<std::opt
   s.options.clear();
 }
 
-// The match over on the points: the most win, all level is a draw.
-Outcome onPoints(const State& s) {
-  const uint8_t best = *std::max_element(s.points.begin(), s.points.begin() + s.players);
+// The match over on the points: the most win, all level is a draw. With `without` (a seat that gave up): of the other
+// seats, those with the most points win, and it is never a draw.
+Outcome onPoints(const State& s, std::optional<Seat> without = std::nullopt) {
+  uint8_t best = 0;
+  for (Seat k = 0; k < s.players; ++k)
+    if (k != without)
+      best = std::max(best, s.points[k]);
   Outcome o{Outcome::Kind::Won, {}};
   for (Seat k = 0; k < s.players; ++k)
-    if (s.points[k] == best)
+    if (k != without && s.points[k] == best)
       o.seats.push_back(k);
-  if (o.seats.size() == s.players)
+  if (!without && o.seats.size() == s.players)
     return Outcome{Outcome::Kind::Drawn, {}};
   return o;
+}
+
+// The open round scored from the reveals held for it (pp-specs PL015): a guesser with no reveal counts as wrong;
+// with no reveal of the picker every revealed guess counts as right, so the picker scores nothing.
+void scoreOpenRound(State& s, std::span<const HeldMove> open) {
+  if (s.phase != kSealed)
+    return;
+  std::array<std::optional<uint8_t>, kSeats> guesses{};
+  for (Seat k = 0; k < s.players; ++k)
+    if ((s.played >> k) & 1)
+      guesses[k] = s.choices[k];
+  for (const HeldMove& h : open) {
+    // A reveal's payload is its secret (32 bytes) and the choice.
+    if (h.action == Action::Reveal && h.seat < s.players && h.payload.size() == limit::kSecretBytes + 1 &&
+        h.payload[limit::kSecretBytes] < s.options.size() && !guesses[h.seat])
+      guesses[h.seat] = h.payload[limit::kSecretBytes];
+  }
+  nextRound(s, guesses[s.picker()], guesses);
 }
 
 } // namespace
@@ -276,33 +298,22 @@ std::optional<Outcome> Echo::outcome(std::span<const uint8_t> state) const {
 }
 
 std::optional<Outcome> Echo::ending(std::span<const uint8_t> state, std::span<const HeldMove> open) const {
-  // The open round scored from the reveals held for it (pp-specs PL015): a guesser with no reveal counts as wrong;
-  // with no reveal of the picker every revealed guess counts as right, so the picker scores nothing. Then the match
-  // ends on the points.
+  // The open round scored from the moves held, then the match ends on the points.
   auto s = parse(state);
   if (!s)
     return std::nullopt;
-  if (s->phase == kOver)
-    return onPoints(*s);
-  if (s->phase == kSealed) {
-    std::array<std::optional<uint8_t>, kSeats> guesses{};
-    for (Seat k = 0; k < s->players; ++k)
-      if ((s->played >> k) & 1)
-        guesses[k] = s->choices[k];
-    for (const HeldMove& h : open) {
-      // A reveal's payload is its secret (32 bytes) and the choice.
-      if (h.action == Action::Reveal && h.seat < s->players && h.payload.size() == limit::kSecretBytes + 1 &&
-          h.payload[limit::kSecretBytes] < s->options.size() && !guesses[h.seat])
-        guesses[h.seat] = h.payload[limit::kSecretBytes];
-    }
-    nextRound(*s, guesses[s->picker()], guesses);
-  }
+  scoreOpenRound(*s, open);
   return onPoints(*s);
 }
 
-std::optional<Outcome> Echo::gaveUp(std::span<const uint8_t> state, Seat, std::span<const HeldMove> open) const {
-  // Giving up ends the match as an ending does (pp-specs PL015).
-  return ending(state, open);
+std::optional<Outcome> Echo::gaveUp(std::span<const uint8_t> state, Seat seat, std::span<const HeldMove> open) const {
+  // Scored as an ending, and the seat that gave up is not among the winners (pp-specs PL015): of the other seats,
+  // those with the most points win, never a draw.
+  auto s = parse(state);
+  if (!s || seat >= s->players)
+    return std::nullopt;
+  scoreOpenRound(*s, open);
+  return onPoints(*s, seat);
 }
 
 std::vector<Bytes> Echo::moves(std::span<const uint8_t> state, Seat seat) const {
