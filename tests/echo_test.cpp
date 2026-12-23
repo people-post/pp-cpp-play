@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <memory>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -339,6 +340,120 @@ TEST(Echo, AnEndingWhenThePickerHoldsBackItsRevealScoresThePickerNothing) {
   std::sort(won.seats.begin(), won.seats.end());
   for (Match& m : t.seat)
     EXPECT_EQ(m.outcome(), won);
+}
+
+// A second commitment of the same seat for the same step, as a seat that does not follow the kit makes it: the
+// record `real` with another commitment in its place.
+Bytes forged(const Bytes& real, uint8_t fill) {
+  Move m = std::get<Move>(*decode(real));
+  m.payload.assign(limit::kSecretBytes, fill);
+  return *encode(m);
+}
+
+// Two rounds: round 0 played honestly (the setter and the picker score), then round 1's topics,
+// options and commitments, with `choices` by seat (the picker's is the truth).
+struct DoubledRound {
+  Three t{2};
+  Seat firstSetter = 0, firstPicker = 0;
+  Echo::View v;
+  std::vector<Bytes> commits; // round 1's commitment records, by seat
+
+  explicit DoubledRound(const std::vector<uint8_t>& choicesByRole) {
+    const Echo::View first = t.view();
+    firstSetter = first.setter;
+    firstPicker = first.picker;
+    play(first, {2, 2, 0}); // picker 2, the seat after it right, the setter wrong
+    for (Seat k = 0; k < 3; ++k)
+      EXPECT_TRUE(t.seat[k].reveal());
+    t.deliver();
+    v = t.view();
+    EXPECT_EQ(v.round, 1u);
+    play(v, choicesByRole);
+  }
+  // Topics, options and every seat's commitment; choicesByRole: the picker's, the next seat's, the setter's.
+  void play(const Echo::View& r, const std::vector<uint8_t>& choicesByRole) {
+    EXPECT_TRUE(t.seat[r.setter].play(kTopics));
+    t.deliver();
+    EXPECT_TRUE(t.seat[r.picker].play(kOptions));
+    t.deliver();
+    const size_t before = t.sent.size();
+    for (Seat k = 0; k < 3; ++k) {
+      const uint8_t choice = k == r.picker             ? choicesByRole[0]
+                             : k == (r.picker + 1) % 3 ? choicesByRole[1]
+                                                       : choicesByRole[2];
+      EXPECT_TRUE(t.seat[k].commit(std::span(&choice, 1)));
+    }
+    t.deliver();
+    commits.assign(3, {});
+    for (size_t i = before; i < t.sent.size(); ++i) {
+      const Move m = std::get<Move>(*decode(t.sent[i].second));
+      if (m.action == Action::Commit)
+        commits[m.seat] = t.sent[i].second;
+    }
+  }
+  // `seat` commits again, given to every device; whether its second step of commitments has the lower hash.
+  bool double_(Seat seat, uint8_t fill) {
+    const Bytes second = forged(commits[seat], fill);
+    std::vector<MoveHash> one, two;
+    for (Seat k = 0; k < 3; ++k) {
+      one.push_back(moveHashOf(commits[k]));
+      two.push_back(moveHashOf(k == seat ? second : commits[k]));
+    }
+    t.sent.emplace_back(t.people[seat], second);
+    for (Match& m : t.seat)
+      for (int pass = 0; pass < 2; ++pass)
+        for (const auto& [from, b] : t.sent)
+          m.receive(from, b);
+    return stepHashOf(two) < stepHashOf(one);
+  }
+};
+
+Outcome wonBy(std::vector<Seat> seats) {
+  std::sort(seats.begin(), seats.end());
+  return Outcome{Outcome::Kind::Won, seats};
+}
+
+TEST(Echo, APickerThatCommitsAgainAfterTheGuessesAreRevealedGainsNothing) {
+  // Round 1: the picker's truth 2, the next seat guesses 2 (right), the setter 0 (wrong): honestly the picker and the
+  // setter would score. The guessers reveal; the picker, having seen them, commits again. The match ends as the
+  // picker's give-up (pp-specs PL016), which Echo scores as an ending: no reveal of the picker, so every revealed guess
+  // counts as right and the picker scores nothing for the round; the points of round 0 decide.
+  std::set<bool> orders;
+  for (uint8_t fill = 1; fill <= 12; ++fill) {
+    DoubledRound d({2, 2, 0});
+    for (Seat k = 0; k < 3; ++k) {
+      if (k != d.v.picker) {
+        ASSERT_TRUE(d.t.seat[k].reveal());
+      }
+    }
+    d.t.deliver();
+    orders.insert(d.double_(d.v.picker, fill));
+    for (Match& m : d.t.seat)
+      EXPECT_EQ(m.outcome(), wonBy({d.firstSetter, d.firstPicker})) << "round 0's points alone";
+  }
+  EXPECT_EQ(orders.size(), 2u) << "the second step both lower and higher";
+}
+
+TEST(Echo, AGuesserThatCommitsAgainAfterTheRevealsCountsAsWrong) {
+  // Round 1: every seat chooses 2, so honestly all are right and nobody scores. The picker and the setter reveal; the
+  // third seat, having seen them, commits again. It counts as wrong: one of two right, so the picker and the setter
+  // score.
+  std::set<bool> orders;
+  for (uint8_t fill = 1; fill <= 12; ++fill) {
+    DoubledRound d({2, 2, 2});
+    const Seat third = static_cast<Seat>((d.v.picker + 1) % 3);
+    for (Seat k = 0; k < 3; ++k) {
+      if (k != third) {
+        ASSERT_TRUE(d.t.seat[k].reveal());
+      }
+    }
+    d.t.deliver();
+    orders.insert(d.double_(third, fill));
+    // Points: round 0's setter and picker one each; round 1's setter (round 0's picker) and picker one more each.
+    for (Match& m : d.t.seat)
+      EXPECT_EQ(m.outcome(), wonBy({d.v.setter})) << "round 1's setter has two points";
+  }
+  EXPECT_EQ(orders.size(), 2u);
 }
 
 } // namespace
