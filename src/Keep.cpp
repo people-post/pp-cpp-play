@@ -54,7 +54,9 @@ bool Match::finished(const RevealedOn& r) const {
   // so a step of commitments beside it weighs less. While another branch stands, the log may come back.
   if (position_.outcome)
     return true;
-  if (r.begun + 1 >= log_.size() || log_[r.begun - 1].hash != r.before || log_[r.begun].hash != r.step)
+  // Kept bytes come from a store outside the kit: `begun` may be any value, so the bound is written not to wrap.
+  if (log_.size() < 2 || r.begun > log_.size() - 2 || log_[r.begun - 1].hash != r.before ||
+      log_[r.begun].hash != r.step)
     return false;
   return !position_.exchange || position_.exchange->begun != r.begun;
 }

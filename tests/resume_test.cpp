@@ -397,6 +397,44 @@ TEST(Resume, ALateSecondBuildOnTheLowerOfTwoMovesNoLongerRewindsTheLog) {
   }
 }
 
+TEST(Resume, AKeptRevealEntryOfAnyIndexIsReadWithinTheLog) {
+  // Kept bytes come from a store outside the kit, so the index an entry of where the device revealed names may be any
+  // value, the largest included. Given a log of steps, the device reads it without going past the log's end: the entry
+  // does not match the log, so it is kept, and the kept bytes resume to the same.
+  Fork f(std::make_shared<HighCard>());
+  const uint8_t two = 2, three = 3;
+  ASSERT_TRUE(f.a1->commit(std::span(&two, 1)));
+  f.take(*f.a1, kAlice);
+  f.give(*f.b1, 0);
+  ASSERT_TRUE(f.b1->commit(std::span(&three, 1)));
+  f.take(*f.b1, kBob);
+  f.give(*f.a1, 0);
+  const Bytes kept = f.a1->keep();
+  ASSERT_GE(kept.size(), 8u);
+  ASSERT_TRUE(std::all_of(kept.end() - 8, kept.end(), [](uint8_t b) { return b == 0; })) << "no entries yet";
+  for (const uint64_t begun : {~uint64_t{0}, ~uint64_t{0} - 1, uint64_t{1}, uint64_t{2}, uint64_t{1000}}) {
+    // The last field is the entries' count (u64, big-endian), then each entry: u64 index, 32 before, 32 step.
+    Bytes patched(kept.begin(), kept.end() - 8);
+    const Bytes entry = [&] {
+      Bytes e{0, 0, 0, 0, 0, 0, 0, 1};
+      for (int k = 7; k >= 0; --k)
+        e.push_back(static_cast<uint8_t>(begun >> (8 * k)));
+      e.insert(e.end(), 32, 0x11);
+      e.insert(e.end(), 32, 0x22);
+      return e;
+    }();
+    patched.insert(patched.end(), entry.begin(), entry.end());
+    auto r = Match::resume(f.invitation, patched, f.rules, kAlice, testing::seedOf(kAlice));
+    ASSERT_TRUE(r) << r.error().message;
+    f.give(*r, 0);
+    const Bytes again = r->keep();
+    EXPECT_TRUE(std::equal(entry.begin() + 8, entry.end(), again.end() - 72)) << "kept: " << begun;
+    auto s = Match::resume(f.invitation, again, f.rules, kAlice, testing::seedOf(kAlice));
+    ASSERT_TRUE(s);
+    EXPECT_EQ(s->keep(), again);
+  }
+}
+
 TEST(Resume, FromAnOlderCopyLosesOnlyWhatCameAfterIt) {
   // A chance exchange loses nothing: its secrets are derived again. A sealed choice made after the copy is gone: the
   // device cannot tell its commit from another device's, so it waits, and the person can only give up.
