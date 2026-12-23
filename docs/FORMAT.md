@@ -172,3 +172,12 @@ are different: a person acting on several devices out of touch with each other, 
 at one index without cheating, though it is rare. Past it, which 4 a device holds depends on the order they came in,
 so devices may settle differently from that index on, and the match may stall there (KIT.md § Open); the devices
 themselves hold no more than the limits.
+
+**The steps a device weighs at one index** are bounded by these limits, not by one of their own. For each step before
+it, a device forms every choice of one held move per seat of the turn: the product of the moves each seat holds there,
+at most 4 per seat, so at most 4⁸ = 65 536 with eight seats. Each is one step hash and one application of the rules
+to its moves, and the kit forms them all; it does not avoid the product. Measured on a desktop, a device settling eight
+seats that each hold four commitments at one index takes about 0.2 s once (3⁸: 15 ms; 2⁸: under 1 ms), and again only
+when a further record at that index arrives, which the same limits bound. More than one move per seat takes each such
+seat making several moves for one step: in an exchange, each of them is a double (pp-specs PL016) and the match ends
+there; in an open turn of several seats, it takes a person on several devices out of touch, as above.
