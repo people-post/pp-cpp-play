@@ -11,7 +11,8 @@
 //
 // An ending, and a give-up, score the open round from the reveals held for it (Rules::ending, Rules::gaveUp): a
 // guesser with no reveal counts as wrong; with no reveal of the picker every revealed guess counts as right and the
-// picker scores nothing. Then the match ends on the points.
+// picker scores nothing. Then the match ends on the points; after a give-up, the seat that gave up is not among the
+// winners: of the other seats, those with the most points win, never a draw (pp-specs PL015).
 //
 // Options: none (one round per seat) or one byte, the number of rounds (1 to 64). Who sets first comes from the
 // start's chance. Texts are bytes the rules do not read: 1 to 80 each, told apart byte for byte.
