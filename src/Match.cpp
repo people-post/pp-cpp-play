@@ -545,7 +545,7 @@ std::set<Seat> Match::doublers(uint64_t c) const {
 }
 
 bool Match::stopAtDouble(uint64_t c) {
-  // pp-specs PL016 (proposed): two different commitments of one seat for one step of commitments count as that seat's
+  // pp-specs PL016: two different commitments of one seat for one step of commitments count as that seat's
   // give-up at the reveal index, standing as an ending does.
   const std::set<Seat> doubled = doublers(c);
   if (doubled.empty())
@@ -975,7 +975,7 @@ Roe<void> Match::commitWith(Bytes choice, std::optional<MoveHash> lost) {
     return Error("a chance turn takes no choice");
   if (kind == TurnKind::Chance && !seedIsTheSeats())
     return Error("this device's seed is not the one its seat started with");
-  // PL016 (proposed): a device commits once for a step of commitments: a second, different one would be a double (its seat's
+  // PL016: a device commits once for a step of commitments: a second, different one would be a double (its seat's
   // give-up). A commit kept at this index counts unless it is held after another step.
   if (kind == TurnKind::Sealed && !lost) {
     const uint64_t here = log_.size();
@@ -991,7 +991,7 @@ Roe<void> Match::commitWith(Bytes choice, std::optional<MoveHash> lost) {
       }
     }
   }
-  // PL016 (proposed): nor when its seat's commitment for this step is held from any device (one the person made elsewhere,
+  // PL016: nor when its seat's commitment for this step is held from any device (one the person made elsewhere,
   // or this device's own given back after restoring older kept bytes): only devices that have not heard each other
   // can double.
   if (kind == TurnKind::Sealed && movedInOpenStep(self_))
@@ -1060,7 +1060,7 @@ std::optional<Bytes> Match::revealPayload() const {
 }
 
 bool Match::seedIsTheSeats() const {
-  // PL016 (proposed): whether this device's seed is the one its seat started the match with: the inviter's start secret, or
+  // PL016: whether this device's seed is the one its seat started the match with: the inviter's start secret, or
   // the acceptance the start names for this seat. One derivation, so a device on another seed (the account's key
   // changed) does not commit for chance by itself beside one on the old seed.
   if (self_ == invitation_.inviter)

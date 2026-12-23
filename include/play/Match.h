@@ -171,7 +171,7 @@ private:
   void settleFrom(uint64_t index);
   // After settling: the lowest standing ending stops the match (its length in `stop_`, its position in `position_`).
   void stopAtEnding();
-  // PL016 (proposed): seats with two different commitments at `c` after the log's step before; a stop there if one stands.
+  // PL016: seats with two different commitments at `c` after the log's step before; a stop there if one stands.
   std::set<Seat> doublers(uint64_t c) const;
   bool stopAtDouble(uint64_t c);
   // A give-up that ended the match, scored by the rules (Rules::gaveUp).
@@ -194,7 +194,7 @@ private:
   Roe<void> commitWith(Bytes choice, std::optional<MoveHash> lost);
   // The payload of this seat's reveal in the exchange now open, if this device's seed opens its commitment there.
   std::optional<Bytes> revealPayload() const;
-  // PL016 (proposed): whether this device's seed is the one its seat started the match with.
+  // PL016: whether this device's seed is the one its seat started the match with.
   bool seedIsTheSeats() const;
   // Whether this device made the commit of this seat that stands in the exchange now open.
   bool madeTheCommitHere() const;

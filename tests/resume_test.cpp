@@ -284,7 +284,7 @@ TEST(Resume, ACommitRightAfterResumeBesideOneStillInTheOutboxCanBeRevealedWhiche
     t.resume(t.alice);
     for (const Carried& c : t.alice.carrier->kept(t.alice.match->id())) // records in, nothing sent yet
       (void)t.alice.match->receive(c.from, c.record);
-    // PL016 (proposed): the device committed for this step before the restart, so a second commitment is refused (it would
+    // PL016: the device committed for this step before the restart, so a second commitment is refused (it would
     // be a double); exchanging first, the product finds it.
     EXPECT_FALSE(t.alice.match->commit(std::span(&two, 1)));
     t.both();
@@ -314,7 +314,7 @@ TEST(Resume, AStoreThatFailsSendsNothingAndTheNextExchangeSendsTheSame) {
 }
 
 TEST(Resume, TwoDevicesOfAPersonSealingDifferentChoicesEndTheMatchAsItsGiveUp) {
-  // PL016 (proposed): Alice's two devices commit different choices for one step, honestly, and Bob commits once. Two different
+  // PL016: Alice's two devices commit different choices for one step, honestly, and Bob commits once. Two different
   // commitments of one seat for one step are a double: the match ends as Alice's give-up, in either order of arrival
   // and through a resume in between. The cost of the rule to an honest person; a product seals on one device at a time.
   const uint8_t two = 2;

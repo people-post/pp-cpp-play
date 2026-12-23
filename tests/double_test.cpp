@@ -1,6 +1,5 @@
-// pp-specs PL016 (proposed): two different commitments of one seat for one step of commitments count as that seat's
+// pp-specs PL016: two different commitments of one seat for one step of commitments count as that seat's
 // give-up at the reveal index, standing as an ending does (void once every seat has moved above the reveal step).
-// The cases asked for before it goes to pp-specs.
 
 #include "fork.h"
 #include "games.h"

@@ -111,7 +111,7 @@ decide between them once the other seat built on both. For open moves that takes
 once; in an exchange a product's devices commit and reveal by themselves, so a seat that does not follow the kit can
 have both of its moves answered without the other person doing anything. Two cases:
 
-- **A second commitment: the seat's give-up** (pp-specs PL016, proposed; `tests/double_test.cpp`). All seats commit in
+- **A second commitment: the seat's give-up** (pp-specs PL016; `tests/double_test.cpp`). All seats commit in
   one step, a secret is revealed once that step is complete, and a seat's secret is the same on every branch built on
   the step before. A seat that has seen the others' reveals commits again at the same index; the others' commitments
   make a second complete step with it. When that step has the lower hash the log goes over to it, and the devices that
@@ -329,8 +329,7 @@ commitment while 64 choices are in play.
 
 - **Two open moves before a chance turn** (§ The log, known limit): a choice among the outcomes the other person's
   devices answered. Open in pp-specs, with which devices answer a chance turn by themselves; for the first game with
-  chance in play. The first case, a second commitment, is the seat's give-up (pp-specs PL016, proposed); if PL016 is
-  not accepted, `src/Match.cpp`'s double, its duties and `tests/double_test.cpp` come out together.
+  chance in play. The first case, a second commitment, is the seat's give-up (pp-specs PL016).
 - **Past the moves held per seat at one index** (FORMAT.md § Limits): which 4 a device holds depends on the order
   they came in, so honest devices can disagree from that index on (`tests/match_test.cpp`,
   `AMoveRefusedPastTheLimitStaysRefusedThoughItWasBuiltOn`). A person acting on several devices out of touch with
