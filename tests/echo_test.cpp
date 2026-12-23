@@ -456,9 +456,9 @@ TEST(Echo, ASeatThatGivesUpIsNotAmongTheWinners) {
       << "the picker scores and gave up: the setter wins";
 }
 
-TEST(Echo, ThePickerLeftAloneClosesTheMatchWithoutWinningIt) {
+TEST(Echo, ThePickerLeftAloneClosesTheMatchByGivingUp) {
   // Three seats, both guessers gone after round 0 scored the setter and the picker; in round 1 the picker alone cannot
-  // end the match (an ending needs two), so it gives up, and does not win.
+  // end the match (an ending needs two), so it gives up, and round 0's points stand.
   DoubledRound d({2, 2, 0});
   ASSERT_TRUE(d.t.seat[d.v.picker].giveUp());
   d.t.deliver();
@@ -467,25 +467,26 @@ TEST(Echo, ThePickerLeftAloneClosesTheMatchWithoutWinningIt) {
 }
 
 TEST(Echo, AGiveUpAndAnEndingAtOneIndexScoreTheGiveUp) {
-  // Round 1: the guessers reveal and end, and the picker, before hearing them, gives up at the same index. The give-up
-  // counts, in either order: the picker is not among the winners.
+  // Round 1, by role picker 2, the next seat 2, the setter 0. The setter (round 0's picker, one point) gives up
+  // before hearing the others, who reveal and end at the same index. The open round scores from their reveals: the
+  // next seat right, the setter with no reveal wrong, so the picker and the setter score, and the setter leads with
+  // two points. The give-up counts, in either order: of the other seats, level on one point each, both win.
   DoubledRound d({2, 2, 0});
-  ASSERT_TRUE(d.t.seat[d.v.picker].giveUp());
-  std::vector<size_t> guessers;
+  const Seat giver = d.v.setter;
+  ASSERT_EQ(giver, d.firstPicker);
+  ASSERT_TRUE(d.t.seat[giver].giveUp());
+  std::vector<size_t> others;
   for (Seat k = 0; k < 3; ++k) {
-    if (k == d.v.picker)
+    if (k == giver)
       continue;
-    guessers.push_back(k);
+    others.push_back(k);
     ASSERT_TRUE(d.t.seat[k].reveal());
     ASSERT_TRUE(d.t.seat[k].end());
   }
-  d.t.deliver(guessers);
+  d.t.deliver(others);
   d.t.deliver();
-  for (Match& m : d.t.seat) {
-    ASSERT_TRUE(m.outcome());
-    EXPECT_EQ(std::count(m.outcome()->seats.begin(), m.outcome()->seats.end(), d.v.picker), 0);
-    EXPECT_EQ(m.outcome(), wonBy({d.firstSetter, d.firstPicker}));
-  }
+  for (Match& m : d.t.seat)
+    EXPECT_EQ(m.outcome(), wonBy({d.v.picker, d.firstSetter})) << "an ending alone would have the setter win";
 }
 
 TEST(Echo, AGuesserThatCommitsAgainAfterTheRevealsCountsAsWrong) {
