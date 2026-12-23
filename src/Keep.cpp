@@ -2,11 +2,12 @@
 // `Match::resume`. The bytes are this device's own; they never travel. They hold no secret: every secret is derived
 // again from the seed (pp-specs PL010).
 //
-//   u8 version (2) · 32 match
+//   u8 version (3) · 32 match
 //   · u64 n, n × (bytes choice · u64 m, m × (32 · u64 index))   the sealed choices not finished with, and their commits
 //   · u64 n, n × 32                                              own moves that may still be made again
 //   · u64 n, n × 32                                              of those, the ones already made again
 //   · u64 n, n × bytes                                           the outbox
+//   · u64 n, n × (u64 begun · 32 before · 32 step)               where it revealed, in exchanges not finished with
 
 #include "common/Serialize.hpp"
 #include "play/Match.h"
@@ -17,7 +18,7 @@
 namespace pp::play {
 namespace {
 
-constexpr uint8_t kKeptVersion = 2;
+constexpr uint8_t kKeptVersion = 3;
 
 } // namespace
 
@@ -36,20 +37,35 @@ bool Match::finished(const Sealed& s) const {
     last = std::max(last, index);
   }
   for (uint64_t i = last + 1; i < log_.size(); ++i) {
-    const Move& m = moves_.at(i).at(log_[i]).move;
-    if (m.seat != self_ || m.action != Action::Reveal)
-      continue;
-    if (position_.exchange && position_.exchange->begun <= i)
-      return false; // its exchange is still open
-    return anotherSeatAfter(i);
+    for (const MoveHash& h : log_[i].moves) {
+      const Move& m = moves_.at(i).at(h).move;
+      if (m.seat != self_ || m.action != Action::Reveal)
+        continue;
+      if (position_.exchange && position_.exchange->begun <= i)
+        return false; // its exchange is still open
+      return anotherSeatAfter(i);
+    }
   }
   return false;
 }
 
+bool Match::finished(const RevealedOn& r) const {
+  // Done with once its step of commitments stands and the exchange has ended there: the step of reveals is complete,
+  // so a step of commitments beside it weighs less. While another branch stands, the log may come back.
+  if (position_.outcome)
+    return true;
+  // Kept bytes come from a store outside the kit: `begun` may be any value, so the bound is written not to wrap.
+  if (log_.size() < 2 || r.begun > log_.size() - 2 || log_[r.begun - 1].hash != r.before ||
+      log_[r.begun].hash != r.step)
+    return false;
+  return !position_.exchange || position_.exchange->begun != r.begun;
+}
+
 bool Match::anotherSeatAfter(uint64_t index) const {
   for (uint64_t j = index + 1; j < log_.size(); ++j) {
-    if (moves_.at(j).at(log_[j]).move.seat != self_)
-      return true;
+    for (const MoveHash& h : log_[j].moves)
+      if (moves_.at(j).at(h).move.seat != self_)
+        return true;
   }
   return false;
 }
@@ -97,6 +113,17 @@ Bytes Match::keep() const {
   ar& static_cast<uint64_t>(outbox_.size());
   for (const Bytes& r : outbox_)
     ar & r;
+  std::vector<const RevealedOn*> revealed;
+  for (const RevealedOn& r : revealedOn_) {
+    if (!finished(r))
+      revealed.push_back(&r);
+  }
+  ar& static_cast<uint64_t>(revealed.size());
+  for (const RevealedOn* r : revealed) {
+    ar & r->begun;
+    ar & r->before.bytes;
+    ar & r->step.bytes;
+  }
   const std::string s = os.str();
   return Bytes(s.begin(), s.end());
 }
@@ -163,6 +190,18 @@ Roe<Match> Match::resume(std::span<const uint8_t> invitation, std::span<const ui
     if (ar.failed() || r.size() > limit::kRecordBytes)
       return refused("the outbox");
     m.outbox_.push_back(std::move(r));
+  }
+  ar & n;
+  if (ar.failed() || n > limit::kKeptEntries)
+    return refused("where it revealed");
+  for (uint64_t i = 0; i < n; ++i) {
+    RevealedOn r;
+    ar & r.begun;
+    ar & r.before.bytes;
+    ar & r.step.bytes;
+    if (ar.failed() || r.begun == 0)
+      return refused("where it revealed");
+    m.revealedOn_.push_back(r);
   }
   if (ar.failed() || !ar.exactEnd())
     return refused("cut short or followed by bytes");

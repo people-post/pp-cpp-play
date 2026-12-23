@@ -210,7 +210,7 @@ TEST(Seed, ASecretRevealedOnABranchThatLostAtAForkBeforeItsExchangeIsNotTheSeats
   for (Match* m : devices)
     f.give(*m, 0);
   for (Match* m : devices) {
-    EXPECT_EQ(m->length(), 6u); // the start, Alice's move, two commits, two reveals
+    EXPECT_EQ(m->length(), 4u); // the start, Alice's move, the step of commitments, the step of reveals
     EXPECT_EQ(m->state().at(0), lowMove);
     EXPECT_EQ(m->outcome(), fresh->outcome());
     EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m));

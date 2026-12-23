@@ -11,8 +11,14 @@ namespace pp::play {
 struct MatchProbe {
   static void settleFromZero(Match& m) { m.settleFrom(0); }
   static size_t sealedChoices(const Match& m) { return m.sealed_.size(); }
+  static size_t revealedOn(const Match& m) {
+    size_t n = 0;
+    for (const auto& r : m.revealedOn_)
+      n += m.finished(r) ? 0 : 1;
+    return n;
+  }
   static void forgetChoices(Match& m) { m.sealed_.clear(); }
-  static MoveHash logAt(const Match& m, size_t index) { return m.log_.at(index); }
+  static MoveHash logAt(const Match& m, size_t index) { return m.log_.at(index).hash; }
 
   // Whether what the match holds now is what settling from index 0 gives (it is settled from index 0 after).
   static bool settlesAsFromZero(Match& m) {

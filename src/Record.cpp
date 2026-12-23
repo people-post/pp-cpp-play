@@ -38,7 +38,7 @@ bool validPlayers(const std::vector<PlayerId>& players) {
 }
 
 bool validAction(uint8_t a) {
-  return a >= static_cast<uint8_t>(Action::Play) && a <= static_cast<uint8_t>(Action::AcceptDraw);
+  return a >= static_cast<uint8_t>(Action::Play) && a <= static_cast<uint8_t>(Action::End);
 }
 
 /** A move's payload as its action needs it (docs/FORMAT.md § Move). */
@@ -56,6 +56,7 @@ bool validPayload(Action action, const Bytes& payload) {
     case Action::GiveUp:
     case Action::OfferDraw:
     case Action::AcceptDraw:
+    case Action::End:
       return payload.empty();
   }
   return false;
@@ -207,6 +208,15 @@ MatchId matchIdOf(std::span<const uint8_t> invitation) {
 
 MoveHash moveHashOf(std::span<const uint8_t> move) {
   return MoveHash{labelledHash(label::kMove, {move})};
+}
+
+MoveHash stepHashOf(std::span<const MoveHash> moves) {
+  if (moves.size() == 1)
+    return moves.front();
+  Bytes joined;
+  for (const MoveHash& m : moves)
+    joined.insert(joined.end(), m.bytes.begin(), m.bytes.end());
+  return MoveHash{labelledHash(label::kStep, {joined})};
 }
 
 Digest acceptanceHashOf(std::span<const uint8_t> acceptance) {

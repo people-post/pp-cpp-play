@@ -6,7 +6,7 @@ if(NOT COMMAND pp_fuzz_target)
   message(FATAL_ERROR "pp-cpp-play's fuzz targets need pp_fuzz_target() from pp-cpp-common >= v1.14.0")
 endif()
 
-foreach(_target IN ITEMS record four_in_a_row match kept)
+foreach(_target IN ITEMS record four_in_a_row echo match kept)
   pp_fuzz_target(pp_play_fuzz_${_target}
     SOURCES ${_target}_fuzz.cpp
     LINK pp_play

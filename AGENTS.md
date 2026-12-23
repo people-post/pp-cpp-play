@@ -5,10 +5,11 @@ what is specific to this repository.
 
 ## What this repository is
 
-The kit for turn-based play between people (pp-specs `programs/play`, PL001–PL012): a match's records and their bytes,
-the ordered log of moves, the rules interface, commit and reveal, and four in a row's rules as its example, in
-`namespace pp::play` (headers under `include/play/`). It holds no network, clock, randomness of its own, drawing or
-text for people (pp-specs cpp-source-layout CS026). It does not know what carries its records or who shows a match.
+The kit for turn-based play between people (pp-specs `programs/play`, PL001–PL012, PL014–PL016): a match's records and
+their bytes, the ordered log of moves, the rules interface, commit and reveal, and two games' rules (four in a row, the
+example, and Echo, for three or more seats), in `namespace pp::play` (headers under `include/play/`). It holds no
+network, clock, randomness of its own, drawing or text for people (pp-specs cpp-source-layout CS026). It does not know
+what carries its records or who shows a match.
 
 ## What it builds on
 
