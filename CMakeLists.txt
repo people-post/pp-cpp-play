@@ -57,6 +57,7 @@ add_library(pp_play STATIC
   src/Hash.cpp
   src/Keep.cpp
   src/Match.cpp
+  src/games/Echo.cpp
   src/games/FourInARow.cpp
   src/Record.cpp
   src/Seed.cpp)
@@ -102,6 +103,7 @@ if(PP_PLAY_BUILD_TESTS)
     tests/ending_test.cpp
     tests/exchange_test.cpp
     tests/in_memory_test.cpp
+    tests/echo_test.cpp
     tests/four_in_a_row_test.cpp
     tests/hash_test.cpp
     tests/match_test.cpp

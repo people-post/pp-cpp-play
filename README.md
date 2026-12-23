@@ -1,8 +1,8 @@
 # pp-cpp-play
 
 A small kit for turn-based play between people who know each other: a match's moves in order, rules as a pure
-function, fair randomness by commit and reveal, and an end. One game, four in a row, ships with it as the worked
-example and the kit's own test. The design is pp-specs [`programs/play`](https://github.com/people-post/pp-specs/tree/main/programs/play)
+function, fair randomness by commit and reveal, and an end. Two games ship with it: four in a row, the worked example
+and the kit's own test, and Echo, the first for three or more seats. The design is pp-specs [`programs/play`](https://github.com/people-post/pp-specs/tree/main/programs/play)
 (PL001–PL012, PL014–PL016).
 
 The kit draws nothing, matches no strangers, keeps no rankings and holds no stakes. It runs no network and no clock
@@ -35,6 +35,7 @@ words, which a product binds:
 | `play/Rules.h` | A game as pure functions (`Rules`), turns and outcomes |
 | `play/RandomSource.h` | The random source port (an invitation's nonce) |
 | `play/games/FourInARow.h` | Four in a row's rules: the worked example |
+| `play/games/Echo.h` | Echo's rules (a working name): rounds of three to eight seats, topics and options in the open, every seat's answer sealed at once |
 | `play/Carrier.h` | The carrier port, and `exchange`, which hands a match's records between it and a carrier, storing what the match keeps before it sends |
 | `play/InMemory.h` | A carrier that is a list in memory: two people at one screen |
 | `play/Computer.h` | A computer player: whatever its seat has to do, from the moves the rules list |
