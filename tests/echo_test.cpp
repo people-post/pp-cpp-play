@@ -175,8 +175,7 @@ TEST(Echo, AfterTheLastRoundTheMostPointsWinAndAllLevelIsADraw) {
 TEST(Echo, MovesOutsideTheRulesAreRefused) {
   const Echo echo;
   const auto start = *echo.start(3, {}, setterIs(0));
-  const std::string_view long81(
-      "123456789012345678901234567890123456789012345678901234567890123456789012345678901");
+  const std::string_view long81("123456789012345678901234567890123456789012345678901234567890123456789012345678901");
   for (const Bytes& bad : {Bytes{}, Bytes{0}, topicsMove({"a", "b", "c", "d"}), topicsMove({""}), topicsMove({long81}),
                            topicsMove({"same", "same"}), Bytes{1, 3, 'a', 'b'}, [] {
                              Bytes m = topicsMove({"a"});
