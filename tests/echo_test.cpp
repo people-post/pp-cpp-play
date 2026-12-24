@@ -308,8 +308,8 @@ TEST(Echo, ThreeDevicesPlayRoundsThroughTheKit) {
 }
 
 TEST(Echo, ItsLongestMatchEndsBeforeTheKitsLongest) {
-  // 64 rounds, the most the options allow, of four steps each (pp-specs PL017: a match is at most
-  // limit::kMatchIndices long). Seats do not lengthen it: a step holds every seat's move.
+  // 64 rounds, the most the options allow, of four steps each (pp-specs PL017, amended 2026-12-24: the turn has at most
+  // limit::kTurnSteps steps in a match). Seats do not lengthen it: a step holds every seat's move.
   Three t(64);
   for (size_t round = 0; round < 64; ++round) {
     const Echo::View v = t.view();
@@ -328,7 +328,7 @@ TEST(Echo, ItsLongestMatchEndsBeforeTheKitsLongest) {
   for (Match& m : t.seat) {
     EXPECT_TRUE(m.outcome());
     EXPECT_EQ(m.length(), 1u + 64 * 4);
-    EXPECT_LT(m.length(), limit::kMatchIndices);
+    EXPECT_LT(m.length(), limit::kTurnSteps);
   }
 }
 

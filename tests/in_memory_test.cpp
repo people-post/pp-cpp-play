@@ -136,19 +136,19 @@ TEST(InMemory, AnExchangeEndsWhenTheTableKeepsRecordsTheMatchRefuses) {
   // with them records the match refuses every time: bytes that are no record, a move from someone not its seat's
   // person, and one seat's moves at one index past the cap.
   InMemoryTable table;
-  table.carrierFor(kAlice)->send(done.id(), played.sent.front().second);
+  (void)table.carrierFor(kAlice)->send(done.id(), played.sent.front().second);
   for (auto it = played.sent.rbegin(); it + 1 != played.sent.rend(); ++it)
-    table.carrierFor(it->first)->send(done.id(), it->second);
-  table.carrierFor(kBob)->send(done.id(), Bytes{1, 2, 3});
+    (void)table.carrierFor(it->first)->send(done.id(), it->second);
+  (void)table.carrierFor(kBob)->send(done.id(), Bytes{1, 2, 3});
   const Move last = std::get<Move>(*decode(played.sent.back().second));
-  table.carrierFor(last.seat == 0 ? kBob : kAlice)->send(done.id(), played.sent.back().second);
+  (void)table.carrierFor(last.seat == 0 ? kBob : kAlice)->send(done.id(), played.sent.back().second);
   const Move third = std::get<Move>(*decode(played.sent[4].second)); // a move at index 2
   const Seat idle = static_cast<Seat>(1 - third.seat);               // the seat not to move there
   for (uint8_t n = 0; n <= limit::kHeldPerSeat; ++n) {
     Move extra = third;
     extra.seat = idle;
     extra.payload = {static_cast<uint8_t>(10 + n)};
-    table.carrierFor(done.invitation().players[idle])->send(done.id(), *encode(extra));
+    (void)table.carrierFor(done.invitation().players[idle])->send(done.id(), *encode(extra));
   }
 
   auto device = Match::open(played.sent.front().second, kAlice, played.rules, kBob, testing::seedOf(kBob));

@@ -156,7 +156,9 @@ is no bytes, so its hash is `SHA-256("pp-play-state-v1" ‖ u64 0)`. A move whos
 | a move's `payload` | 1024 bytes |
 | a reveal's sealed payload | 992 bytes |
 | `rules` | 1 or more |
-| a move's `index` | below 512: a match is at most 512 indices long, and every game's rules end it before (pp-specs PL017) |
+| a move's `index` | below 512: a match is at most 512 indices long (pp-specs PL017) |
+| steps of the turn | 376 in a match, the start included: there the match ends, scored as an ending; every game's rules end it before (pp-specs PL017, amended 2026-12-24) |
+| indices a seat takes outside the turn | 16 in a match, counted on the log: a draw offer takes 1, and 1 more for each acceptance it can draw that does not complete it (players − 1 in all); a further offer is refused. With a give-up's for each seat, the 376 and 8 × 16 leave a move that ends a match an index below 512 |
 
 What a device holds of a match besides its log is bounded too, so that no one can make it hold moves without end:
 

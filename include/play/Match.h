@@ -141,6 +141,14 @@ private:
     std::optional<Seat> drawOffer;
     std::set<Seat> drawAccepted;
     std::optional<Outcome> outcome;
+    // How far the log has come: its steps of the turn, the start included, and each seat's indices taken outside the
+    // turn (pp-specs PL017, amended 2026-12-24; docs/FORMAT.md § Limits).
+    uint64_t turnSteps = 0;
+    std::map<Seat, uint64_t> aside;
+    uint64_t asideOf(Seat seat) const {
+      const auto it = aside.find(seat);
+      return it == aside.end() ? 0 : it->second;
+    }
   };
   enum class Fit : uint8_t { Yes, No, OutOfStep };
   // A step of the log: its hash, and its moves' hashes in seat order (docs/KIT.md § The log).

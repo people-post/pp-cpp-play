@@ -50,6 +50,12 @@ bool ofTheTurn(Action a) {
   return a == Action::Play || a == Action::Commit || a == Action::Reveal;
 }
 
+// The indices a draw offer of a match of `players` takes outside the turn: its own, and one for each acceptance it can
+// draw that does not complete the draw (pp-specs PL017, amended 2026-12-24).
+uint64_t offerCost(size_t players) {
+  return players - 1;
+}
+
 } // namespace
 
 Roe<Bytes> Rules::chance(std::span<const uint8_t>, const Digest&) const {
@@ -216,7 +222,7 @@ Match::Fit Match::fits(const Held& m, uint64_t index, const Position& at) const 
         allowed = players > 2;
         break;
       case Action::OfferDraw:
-        allowed = !at.drawOffer;
+        allowed = !at.drawOffer && at.asideOf(mv.seat) + offerCost(players) <= limit::kAsidePerSeat;
         break;
       case Action::AcceptDraw:
         allowed = at.drawOffer && *at.drawOffer != mv.seat && !at.drawAccepted.contains(mv.seat);
@@ -284,6 +290,7 @@ Match::Position Match::apply(const Held& m, const Position& at, const Position& 
       case Action::OfferDraw:
         next.drawOffer = mv.seat;
         next.drawAccepted.clear();
+        next.aside[mv.seat] += offerCost(invitation_.players.size());
         return next;
       case Action::AcceptDraw:
         next.drawAccepted.insert(mv.seat);
@@ -343,6 +350,10 @@ Match::Position Match::applyStep(const Candidate& step, const Position& at) cons
   if (!next.outcome && !next.state.empty()) {
     next.outcome = rules_->outcome(next.state);
   }
+  // The turn has at most limit::kTurnSteps steps, the start included: there the match ends, scored as an ending with no
+  // step open (pp-specs PL017, amended 2026-12-24). Every game's rules end it before.
+  if (ofTheTurn(step.moves.front()->move.action) && ++next.turnSteps >= limit::kTurnSteps && !next.outcome)
+    next.outcome = rules_->ending(next.state, {}).value_or(Outcome{Outcome::Kind::Ended, {}});
   return next;
 }
 
@@ -1138,6 +1149,8 @@ Roe<void> Match::end() {
   return make(Action::End, {});
 }
 Roe<void> Match::offerDraw() {
+  if (started() && position_.asideOf(self_) + offerCost(invitation_.players.size()) > limit::kAsidePerSeat)
+    return Error("this seat has made the most draw offers a match takes");
   return make(Action::OfferDraw, {});
 }
 Roe<void> Match::acceptDraw() {
@@ -1170,7 +1183,7 @@ void Match::bar() {
   // What the carrier never took never reached anyone: it leaves the match too, so this device holds what the others
   // can hold (PL017 C7).
   barred_ = true;
-  std::optional<uint64_t> from;
+  bool removed = false;
   for (const Bytes& bytes : outbox_) {
     const auto record = decode(bytes);
     if (!record)
@@ -1181,20 +1194,22 @@ void Match::bar() {
         if (it->second.empty())
           moves_.erase(it);
         own_.erase(hash);
-        from = std::min(from.value_or(move->index), move->index);
+        removed = true;
       }
     } else if (const auto* acc = std::get_if<Acceptance>(&*record)) {
       if (const auto it = acceptances_.find(acc->seat); it != acceptances_.end()) {
         it->second.erase(acceptanceHashOf(bytes));
         if (it->second.empty())
           acceptances_.erase(it);
-        from = 0;
+        removed = true;
       }
     }
   }
   outbox_.clear();
-  if (from)
-    settleFrom(*from);
+  // From the start: a move taken away takes weight from every fork below it, so an earlier pick can change (adding
+  // one only adds weight, which is why add() may start at the fork).
+  if (removed)
+    settleFrom(0);
 }
 
 std::vector<Bytes> Match::takeOutbox() {

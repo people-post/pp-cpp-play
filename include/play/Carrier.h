@@ -32,8 +32,9 @@ class Carrier {
 public:
   virtual ~Carrier() = default;
   /** Sends a record of `match` from this device's person to the match's players, and keeps it; whether it took it.
-   *  The match's id travels beside the record: the carrier never reads the record (PL017 C6). */
-  virtual Taken send(const MatchId& match, Bytes record) = 0;
+   *  The match's id travels beside the record: the carrier never reads the record (PL017 C6). A record it already
+   *  keeps is answered Yes, past the bound too: the others hold it, so the match must not drop it. */
+  [[nodiscard]] virtual Taken send(const MatchId& match, Bytes record) = 0;
   /** Every record of `match` kept, with the person who sent each, in any order. */
   virtual std::vector<Carried> kept(const MatchId& match) const = 0;
   /** The people whose records in `match` the carrier stopped taking at its bound (PL017 C7): the match waits on their

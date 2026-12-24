@@ -47,9 +47,17 @@ inline constexpr size_t kHeldPerSeat = 4;
 inline constexpr size_t kKeptEntries = 64;
 // Commit moves kept for one sealed choice (a commit made again each time it loses its index).
 inline constexpr size_t kCommitsPerChoice = 8;
-// A match is at most this many indices long: a move at a later index is refused, and every game's rules end a match
-// before it (pp-specs PL017; docs/FORMAT.md § Limits).
+// A match is at most this many indices long: a move at a later index is refused (pp-specs PL017; docs/FORMAT.md
+// § Limits).
 inline constexpr uint64_t kMatchIndices = 512;
+// The indices one seat may take outside the turn without ending the match: a draw offer takes one for itself and one
+// for each acceptance it can draw that does not complete the draw (pp-specs PL017, amended 2026-12-24).
+inline constexpr uint64_t kAsidePerSeat = 16;
+// The steps of the turn a match has at most, the start included: what is left of kMatchIndices once every seat has its
+// indices outside the turn and one more for its giving up, so a move that ends a match always has an index. A match
+// whose turn has had this many ends there, scored as an ending; every game's rules end it before.
+inline constexpr uint64_t kTurnSteps = kMatchIndices - kMaxPlayers * (kAsidePerSeat + 1);
+static_assert(kTurnSteps == 376);
 // The most records of one person a carrier takes in one match (PL017 C7): 4 moves and 4 end moves at each index, the
 // most a match holds of one seat there, over the longest match. A device makes no more than this of its own.
 inline constexpr size_t kPerPerson = 2 * kHeldPerSeat * kMatchIndices;

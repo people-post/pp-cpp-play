@@ -212,7 +212,12 @@ again after it.
   playing on without that seat is added when a game needs one; a match ends under the rules version it began with, so
   adding it later breaks nothing. Until then every seat stays in the match to its end.
 - **Offering a draw** may be made by any seat at any index after the start, whoever is to move, when no offer stands.
-  It stands until a move that plays, commits or reveals, by anyone: playing on declines it.
+  It stands until a move that plays, commits or reveals, by anyone: playing on declines it. An offer and the
+  acceptances it can draw that do not complete it take indices outside the turn, and they are counted against the
+  seat that offers: one for the offer and one for each other seat but the last to accept, out of 16 a seat has in a
+  match (FORMAT.md § Limits). So two seats offer 16 times each, three 8, eight 2; accepting is never refused for it.
+  The count is the log's, as settled: a fork counts on each branch apart, and the same offer made on two devices of
+  a person is one record.
 - **Accepting a draw** may be made by any seat but the one that offered, while the offer stands. The match ends drawn
   once every other seat has accepted.
 
@@ -252,7 +257,11 @@ a seat's other moves ([FORMAT.md](FORMAT.md) § Limits), so end moves made after
 ## The end
 
 The match ends when the rules say the state has ended (with the seats that won, or a draw), when a seat gives up, when
-a draw is agreed, or at a standing ending. Nothing fits after the end, but moves for the step an ending stopped at are
+a draw is agreed, at a standing ending, or once the turn has had 376 steps, the start included (FORMAT.md § Limits),
+scored there as an ending with no step open; every game's rules end a match before that. A move that ends a match
+always has an index: what can take one without ending it, the turn's steps and every seat's 16 outside it, leaves one
+for each seat's giving up within the 512 a match has, and an end move or a seat's two commitments take no index of
+their own. Nothing fits after the end, but moves for the step an ending stopped at are
 still held, since a late one there is handed to the rules.
 
 ## What a product keeps
@@ -299,7 +308,9 @@ device too, through a restart. **Not now** (a store full or locked) is a failed 
 the rest back in the outbox, oldest first, sends nothing more, and returns the error. **Never** is the carrier's bound
 for this person in this match (4096 records, FORMAT.md § Limits): `exchange` takes the records still to send out of
 the outbox and out of the match, since no one else holds them; the match is barred on this device (`Match::bar`,
-`Due::Barred`), makes nothing more, still receives, and the others end it without the seat. It is not kept across a
+`Due::Barred`), makes nothing more, still receives, and the others end it without the seat. It settles again from the
+start: a move taken away takes weight from every fork below it, so its log is the one a device that never held the
+records not taken settles to. It is not kept across a
 restart: the carrier says it again. An honest device never gets there. A carrier also says which people it stopped
 taking in a match (`Carrier::pastBound`): their seats are waited on as any seat not heard, and the product shows why.
 The kit makes no end move by itself on it: one made on a signal could be completed by the flooding seat, at an index it
