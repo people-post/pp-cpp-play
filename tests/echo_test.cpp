@@ -332,6 +332,47 @@ TEST(Echo, ItsLongestMatchEndsBeforeTheKitsLongest) {
   }
 }
 
+TEST(Echo, OffersAtEveryStepDoNotKeepItsLongestMatchFromEnding) {
+  // The longest match again, with seat 0 offering a draw before every step and seat 1 accepting each offer, which does
+  // not complete it: seat 0's offers stop at its 16 indices outside the turn, 2 each, and the match ends where its rules
+  // say (pp-specs PL017, amended 2026-12-24).
+  Three t(64);
+  size_t offers = 0;
+  const auto offerAndAccept = [&] {
+    if (!t.seat[0].offerDraw())
+      return;
+    ++offers;
+    t.deliver();
+    ASSERT_TRUE(t.seat[1].acceptDraw());
+    t.deliver();
+  };
+  for (size_t round = 0; round < 64; ++round) {
+    const Echo::View v = t.view();
+    offerAndAccept();
+    ASSERT_TRUE(t.seat[v.setter].play(kTopics));
+    t.deliver();
+    offerAndAccept();
+    ASSERT_TRUE(t.seat[v.picker].play(kOptions));
+    t.deliver();
+    offerAndAccept();
+    const uint8_t choice = 1;
+    for (Seat k = 0; k < 3; ++k)
+      ASSERT_TRUE(t.seat[k].commit(std::span(&choice, 1)));
+    t.deliver();
+    offerAndAccept();
+    for (Seat k = 0; k < 3; ++k)
+      ASSERT_TRUE(t.seat[k].reveal());
+    t.deliver();
+  }
+  EXPECT_EQ(offers, limit::kAsidePerSeat / 2);
+  for (Match& m : t.seat) {
+    // The rules' own end: every seat guessed alike, a tie, after the last round's reveals.
+    ASSERT_TRUE(m.outcome());
+    EXPECT_EQ(m.length(), 1u + 64 * 4 + limit::kAsidePerSeat);
+    EXPECT_EQ(Echo::view(m.state())->round, 64u);
+  }
+}
+
 TEST(Echo, AnEndingWhenThePickerHoldsBackItsRevealScoresThePickerNothing) {
   // The guessers reveal, the picker does not; the two guessers end the match. Every revealed guess counts as right,
   // so the picker gains nothing by holding back once it has seen the guesses.
