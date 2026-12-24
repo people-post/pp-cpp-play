@@ -1,6 +1,7 @@
 #include "play/Carrier.h"
 #include "play/InMemory.h"
 
+#include <cstddef>
 #include <iterator>
 #include <optional>
 
@@ -28,7 +29,7 @@ Roe<void> exchange(Match& match, Carrier& carrier, const Store& store) {
       if (taken == Taken::Yes)
         continue;
       // This one and the rest were not taken: back in the outbox, oldest first.
-      match.putBack(std::vector<Bytes>(std::make_move_iterator(out.begin() + static_cast<ptrdiff_t>(i)),
+      match.putBack(std::vector<Bytes>(std::make_move_iterator(out.begin() + static_cast<std::ptrdiff_t>(i)),
                                        std::make_move_iterator(out.end())));
       // Not now: they stay for the next exchange (PL017 C4). Never: the carrier's bound for this person in this match
       // (PL017 C7); they leave the match, which makes nothing more.

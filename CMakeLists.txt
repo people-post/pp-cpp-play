@@ -109,6 +109,7 @@ if(PP_PLAY_BUILD_TESTS)
     tests/hash_test.cpp
     tests/match_test.cpp
     tests/record_test.cpp
+    tests/requirements_test.cpp
     tests/resume_test.cpp
     tests/known_limit_test.cpp
     tests/seed_test.cpp)

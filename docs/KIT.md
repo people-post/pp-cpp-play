@@ -293,7 +293,8 @@ bytes another device of the person made, or this device's own from before a rest
 the outbox unsent.
 
 **What the carrier answers** (pp-specs PL017, which states each of the carrier's requirements with the case that
-breaks it). `send` says whether it took the record. Taken, it is the carrier's to deliver and to give back, on this
+breaks it; `tests/requirements_test.cpp` plays each case against a carrier built to break it, and the same match with
+the requirement met). `send` says whether it took the record. Taken, it is the carrier's to deliver and to give back, on this
 device too, through a restart. **Not now** (a store full or locked) is a failed store: `exchange` puts that record and
 the rest back in the outbox, oldest first, sends nothing more, and returns the error. **Never** is the carrier's bound
 for this person in this match (4096 records, FORMAT.md § Limits): `exchange` takes the records still to send out of
