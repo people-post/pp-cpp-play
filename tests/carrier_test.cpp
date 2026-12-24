@@ -242,6 +242,22 @@ TEST(Carrier, AMoveThatEndsTheMatchHasAnIndexHoweverTheSeatsSpendTheirsOutsideTh
     EXPECT_EQ(m.outcome(), (Outcome{Outcome::Kind::GaveUp, {quitter}}));
 }
 
+TEST(Carrier, AMatchHasAtMostEightSeats) {
+  // The count that leaves a move that ends a match an index rests on the format's limit on the players' list.
+  static_assert(limit::kTurnSteps + limit::kMaxPlayers * (limit::kAsidePerSeat + 1) == limit::kMatchIndices);
+  std::vector<PlayerId> people;
+  for (size_t k = 0; k <= limit::kMaxPlayers; ++k)
+    people.push_back(PlayerId{"seat-" + std::to_string(k)});
+  testing::Counting random{1};
+  EXPECT_FALSE(
+      Match::invite(std::make_shared<CountOnAndOn>(), people, people[0], {}, testing::seedOf(people[0]), random));
+  Invitation nine;
+  nine.game = "count-on-and-on";
+  nine.rules = 1;
+  nine.players = people;
+  EXPECT_FALSE(encode(nine)) << "nor are its bytes made";
+}
+
 TEST(Carrier, AnOfferAndItsAcceptancesAreCountedAgainstTheSeatThatOffers) {
   // Three seats: an offer takes 2 of the offering seat's 16 indices outside the turn, one for each acceptance it can draw
   // that does not complete it, so accepting never runs out.
