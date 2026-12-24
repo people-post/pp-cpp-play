@@ -188,7 +188,7 @@ TEST(Resume, ARevealThatLostItsIndexToADrawOfferIsMadeAgainWithoutTheChoice) {
     (void)t.alice.store(t.alice.match->keep());
     const Bytes reveal = t.alice.match->takeOutbox().front();
     (void)t.alice.carrier->send(t.alice.match->id(), reveal);
-    t.bob.carrier->send(t.bob.match->id(), offer);
+    (void)t.bob.carrier->send(t.bob.match->id(), offer);
     if (resumed) {
       t.alice.die();
       t.resume(t.alice);

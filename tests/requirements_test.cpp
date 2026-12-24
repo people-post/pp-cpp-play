@@ -233,7 +233,7 @@ TEST(Requirements, C7_WithoutABoundOneSenderMakesEveryoneKeepWithoutEnd) {
   size_t refused = 0;
   for (size_t i = 0; i < limit::kPerPerson + 1000; ++i) {
     const Bytes junk{static_cast<uint8_t>(i >> 8), static_cast<uint8_t>(i), 0xee};
-    unbounded.send(match, junk);
+    EXPECT_EQ(unbounded.send(match, junk), Taken::Yes) << "a carrier with no bound takes everything";
     refused += bounded->send(match, junk) == Taken::Never ? 1 : 0;
   }
   EXPECT_EQ(store.records.size(), limit::kPerPerson + 1000) << "kept, and every holder of copies keeps them too";
