@@ -526,6 +526,26 @@ TEST(Match, UntilTheForkingSeatAnswersTheOtherSeatDecidesBetweenItsTwoMoves) {
   EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
 }
 
+TEST(Match, BarredItSettlesAsADeviceThatNeverHeldTheMoveNotTaken) {
+  // Bob made two moves at one index. This device plays on the lower; Alice's other device played on the higher. The two
+  // weigh the same and the lower stands, by a move the carrier then never takes (pp-specs PL017 C7): taking it away
+  // takes weight from the fork below it, so the device settles again from the start.
+  TwoMoves r = bobMovesTwice();
+  Match aliceHigh = holding(r.t, kAlice, {&r.higher});
+  const Bytes onHigher = playOne(aliceHigh);
+  Match m = holding(r.t, kAlice, {&r.lower});
+  const uint8_t one = 1;
+  ASSERT_TRUE(m.play(std::span(&one, 1))); // stays in its outbox
+  m.receive(kBob, r.higher);
+  m.receive(kAlice, onHigher);
+  EXPECT_EQ(m.state()[0], r.total + addedBy(r.lower) + 1);
+  m.bar();
+  const Match others = holding(r.t, kAlice, {&r.lower, &r.higher, &onHigher});
+  EXPECT_EQ(m.length(), others.length());
+  EXPECT_EQ(m.state(), others.state());
+  EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
+}
+
 TEST(Match, AMoveOfTheForkingSeatAfterItsOwnIsNoAnswer) {
   // Bob offers a draw after the lower of his two moves: no change of seat, so the higher, which Alice built on, still
   // stands; and Alice building on that offer makes the two branches weigh the same again.

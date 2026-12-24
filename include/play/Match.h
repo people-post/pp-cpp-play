@@ -30,6 +30,8 @@ enum class Due : uint8_t {
   Reveal,  // reveal it, now that every seat has committed
   Stuck,   // this seat waits on a secret of its own that this device's seed no longer opens (the account's key
            // changed, pp-specs PL010): after the start only giving up goes on; before it the match does not start
+  Barred,  // the carrier takes no more records of this person in this match (pp-specs PL017 C7): it makes nothing more
+           // and waits; the others end the match without this seat
 };
 
 /** What became of a record handed to a match. */
@@ -88,6 +90,13 @@ public:
   std::vector<Bytes> takeOutbox();
   /** Whether there are records to hand to the carrier. */
   bool hasOutbox() const { return !outbox_.empty(); }
+  /** Records the carrier did not take now, oldest first: back at the front of the outbox, for the next exchange. */
+  void putBack(std::vector<Bytes> records);
+  /** The carrier will never take another record of this person in this match (pp-specs PL017 C7): the outbox is
+   *  dropped and the match makes nothing more on this device; it still receives. Not kept across a restart: the carrier
+   *  says it again. */
+  void bar();
+  bool barred() const { return barred_; }
 
   const MatchId& id() const { return id_; }
   const Invitation& invitation() const { return invitation_; }
@@ -132,6 +141,14 @@ private:
     std::optional<Seat> drawOffer;
     std::set<Seat> drawAccepted;
     std::optional<Outcome> outcome;
+    // How far the log has come: its steps of the turn, the start included, and each seat's indices taken outside the
+    // turn (pp-specs PL017, amended 2026-12-24; docs/FORMAT.md § Limits).
+    uint64_t turnSteps = 0;
+    std::map<Seat, uint64_t> aside;
+    uint64_t asideOf(Seat seat) const {
+      const auto it = aside.find(seat);
+      return it == aside.end() ? 0 : it->second;
+    }
   };
   enum class Fit : uint8_t { Yes, No, OutOfStep };
   // A step of the log: its hash, and its moves' hashes in seat order (docs/KIT.md § The log).
@@ -200,6 +217,7 @@ private:
   bool madeTheCommitHere() const;
   void resendLost();
   void startIfReady();
+  Roe<void> mayMake() const;
   Digest ownStartSecret() const { return startSecret(seed_, invitation_.nonce); }
   const Acceptance* acceptanceFor(Seat seat, const Digest& hash) const;
   bool awaitsAcceptance(const Move& start) const;
@@ -246,6 +264,7 @@ private:
   std::vector<Sealed> sealed_; // this device's sealed choices not finished with
   std::vector<RevealedOn> revealedOn_;
   std::vector<Bytes> outbox_;
+  bool barred_ = false;
 
   friend struct MatchProbe; // the tests' look inside (settling from index 0, to compare)
 };

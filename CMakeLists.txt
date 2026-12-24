@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 # C as well as C++: pp-cpp-crypto builds C libraries (its docs/BUILD.md).
-project(pp-cpp-play VERSION 0.5.0 LANGUAGES C CXX)
+project(pp-cpp-play VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -102,12 +102,14 @@ if(PP_PLAY_BUILD_TESTS)
     tests/double_test.cpp
     tests/ending_test.cpp
     tests/exchange_test.cpp
+    tests/carrier_test.cpp
     tests/in_memory_test.cpp
     tests/echo_test.cpp
     tests/four_in_a_row_test.cpp
     tests/hash_test.cpp
     tests/match_test.cpp
     tests/record_test.cpp
+    tests/requirements_test.cpp
     tests/resume_test.cpp
     tests/known_limit_test.cpp
     tests/seed_test.cpp)

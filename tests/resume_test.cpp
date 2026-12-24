@@ -153,8 +153,8 @@ TEST(Resume, AfterARoundThatMadeACommitmentAgainForALaterExchange) {
     const Bytes offer = t.bob.match->takeOutbox().front();
     if (!(moveHashOf(offer) < moveHashOf(commit)))
       continue;
-    t.alice.carrier->send(t.alice.match->id(), commit);
-    t.bob.carrier->send(t.bob.match->id(), offer);
+    (void)t.alice.carrier->send(t.alice.match->id(), commit);
+    (void)t.bob.carrier->send(t.bob.match->id(), offer);
     const size_t before = t.onTable();
     t.alice.exchange(); // takes the offer, makes the commit again, stores, sends
     ASSERT_GT(t.onTable(), before);
@@ -187,8 +187,8 @@ TEST(Resume, ARevealThatLostItsIndexToADrawOfferIsMadeAgainWithoutTheChoice) {
     const Bytes offer = t.bob.match->takeOutbox().front();
     (void)t.alice.store(t.alice.match->keep());
     const Bytes reveal = t.alice.match->takeOutbox().front();
-    t.alice.carrier->send(t.alice.match->id(), reveal);
-    t.bob.carrier->send(t.bob.match->id(), offer);
+    (void)t.alice.carrier->send(t.alice.match->id(), reveal);
+    (void)t.bob.carrier->send(t.bob.match->id(), offer);
     if (resumed) {
       t.alice.die();
       t.resume(t.alice);
