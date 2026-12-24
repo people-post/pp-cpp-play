@@ -150,6 +150,8 @@ Turn Match::turn() const {
 }
 
 Due Match::due() const {
+  if (barred_ && !position_.outcome)
+    return Due::Barred;
   if (!started()) {
     if (self_ == invitation_.inviter)
       return startCommitment(ownStartSecret()) == invitation_.start ? Due::Nothing : Due::Stuck;
@@ -810,7 +812,7 @@ Receipt Match::receive(const PlayerId& from, std::span<const uint8_t> bytes) {
     return Receipt::OtherMatch;
   // Only the seat's own person moves for it, and what a match holds off its log is bounded (docs/FORMAT.md § Limits).
   if (move.seat >= invitation_.players.size() || invitation_.players[move.seat] != from ||
-      move.index > log_.size() + limit::kAheadOfLog) {
+      move.index > log_.size() + limit::kAheadOfLog || move.index >= limit::kMatchIndices) {
     return Receipt::Refused;
   }
   // An end move is held only after the log's step below it, and only where it fits there: one after a step the device
@@ -861,9 +863,10 @@ void Match::startIfReady() {
 }
 
 Roe<void> Match::make(Action action, Bytes payload) {
-  if (outbox_.size() >= limit::kKeptEntries) {
-    return Error("the outbox is full: hand it to the carrier first");
-  }
+  if (auto ok = mayMake(); !ok)
+    return ok.error();
+  if (log_.size() >= limit::kMatchIndices)
+    return Error("the match is at its longest");
   Move move;
   move.match = id_;
   move.index = log_.size();
@@ -944,8 +947,8 @@ Roe<void> Match::accept() {
   Acceptance acc;
   acc.match = id_;
   acc.seat = self_;
-  if (outbox_.size() >= limit::kKeptEntries)
-    return Error("the outbox is full: hand it to the carrier first");
+  if (auto ok = mayMake(); !ok)
+    return ok.error();
   // Every device of the person makes the same acceptance: one record.
   acc.secret = acceptanceSecret(seed_, id_, self_);
   auto bytes = encode(acc);
@@ -1139,6 +1142,59 @@ Roe<void> Match::offerDraw() {
 }
 Roe<void> Match::acceptDraw() {
   return make(Action::AcceptDraw, {});
+}
+
+Roe<void> Match::mayMake() const {
+  if (barred_)
+    return Error("the carrier takes no more records of this person in this match");
+  if (outbox_.size() >= limit::kKeptEntries)
+    return Error("the outbox is full: hand it to the carrier first");
+  // The records of this person the match holds: no more than a carrier takes of one person in one match (PL017 C7).
+  size_t own = self_ == invitation_.inviter ? 1 : 0;
+  if (const auto it = acceptances_.find(self_); it != acceptances_.end())
+    own += it->second.size();
+  for (const auto& [index, bucket] : moves_)
+    own += static_cast<size_t>(std::count_if(bucket.begin(), bucket.end(),
+                                             [this](const auto& held) { return held.second.move.seat == self_; }));
+  if (own >= limit::kPerPerson)
+    return Error("this person has made the most records a match takes");
+  return {};
+}
+
+void Match::putBack(std::vector<Bytes> records) {
+  records.insert(records.end(), std::make_move_iterator(outbox_.begin()), std::make_move_iterator(outbox_.end()));
+  outbox_ = std::move(records);
+}
+
+void Match::bar() {
+  // What the carrier never took never reached anyone: it leaves the match too, so this device holds what the others
+  // can hold (PL017 C7).
+  barred_ = true;
+  std::optional<uint64_t> from;
+  for (const Bytes& bytes : outbox_) {
+    const auto record = decode(bytes);
+    if (!record)
+      continue;
+    if (const auto* move = std::get_if<Move>(&*record)) {
+      const MoveHash hash = moveHashOf(bytes);
+      if (const auto it = moves_.find(move->index); it != moves_.end() && it->second.erase(hash) > 0) {
+        if (it->second.empty())
+          moves_.erase(it);
+        own_.erase(hash);
+        from = std::min(from.value_or(move->index), move->index);
+      }
+    } else if (const auto* acc = std::get_if<Acceptance>(&*record)) {
+      if (const auto it = acceptances_.find(acc->seat); it != acceptances_.end()) {
+        it->second.erase(acceptanceHashOf(bytes));
+        if (it->second.empty())
+          acceptances_.erase(it);
+        from = 0;
+      }
+    }
+  }
+  outbox_.clear();
+  if (from)
+    settleFrom(*from);
 }
 
 std::vector<Bytes> Match::takeOutbox() {

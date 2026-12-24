@@ -15,6 +15,7 @@ Bytes Computer::pick(const Match& match) {
 bool Computer::act(Match& match) {
   switch (match.due()) {
     case Due::Nothing:
+    case Due::Barred: // the carrier takes nothing more of this person here: it waits
       return false;
     case Due::Accept:
       return static_cast<bool>(match.accept());

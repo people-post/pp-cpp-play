@@ -3,7 +3,7 @@
 A small kit for turn-based play between people who know each other: a match's moves in order, rules as a pure
 function, fair randomness by commit and reveal, and an end. Two games ship with it: four in a row, the worked example
 and the kit's own test, and Echo, the first for three or more seats. The design is pp-specs [`programs/play`](https://github.com/people-post/pp-specs/tree/main/programs/play)
-(PL001–PL012, PL014–PL016).
+(PL001–PL012, PL014–PL017).
 
 The kit draws nothing, matches no strangers, keeps no rankings and holds no stakes. It runs no network and no clock
 of its own.
@@ -19,8 +19,10 @@ words, which a product binds:
   kit keeps no secret and a person's devices agree.
 
 - **a carrier** brings a match's records to its players, says which person sent each, keeps them, and gives a match's
-  kept records back when asked. It promises no order: the kit orders the moves itself. A conversation is the first
-  carrier; a list in memory serves two people at one screen, or a person against the machine.
+  kept records back when asked; it says whether it took a record (taken, not now, never). It promises no order: the
+  kit orders the moves itself. What it owes the kit is pp-specs PL017, each requirement with the case that breaks it. A
+  conversation is the first carrier; a list in memory serves two people at one screen, or a person against the
+  machine.
 - **a random source** gives an invitation's nonce, the one thing the kit draws. The kit never asks the system for
   randomness itself, so it stays deterministic and its tests give it fixed bytes.
 

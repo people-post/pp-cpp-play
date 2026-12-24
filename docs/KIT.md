@@ -292,6 +292,18 @@ it is for the next exchange, and returns the error. A record the carrier brings 
 bytes another device of the person made, or this device's own from before a restart) is carried already, and leaves
 the outbox unsent.
 
+**What the carrier answers** (pp-specs PL017, which states each of the carrier's requirements with the case that
+breaks it). `send` says whether it took the record. Taken, it is the carrier's to deliver and to give back, on this
+device too, through a restart. **Not now** (a store full or locked) is a failed store: `exchange` puts that record and
+the rest back in the outbox, oldest first, sends nothing more, and returns the error. **Never** is the carrier's bound
+for this person in this match (4096 records, FORMAT.md § Limits): `exchange` takes the records still to send out of
+the outbox and out of the match, since no one else holds them; the match is barred on this device (`Match::bar`,
+`Due::Barred`), makes nothing more, still receives, and the others end it without the seat. It is not kept across a
+restart: the carrier says it again. An honest device never gets there. A carrier also says which people it stopped
+taking in a match (`Carrier::pastBound`): their seats are waited on as any seat not heard, and the product shows why.
+The kit makes no end move by itself on it: one made on a signal could be completed by the flooding seat, at an index it
+picked by when it flooded.
+
 **Who reveals.** Any device of the person reveals a chance secret: it derives it again, so chance keeps nothing. A
 sealed choice is revealed only by the device that made it, because the choice exists only there; another device of the
 person waits for it (`Match::due` says nothing). That is the one exception to "any device of the person may move"
@@ -349,10 +361,10 @@ commitment while 64 choices are in play.
     how forks below settle, so a cycle is not ruled out. Measuring "how far ahead" along the move's own chain would
     close it, if that still bounds what one sender can make a device keep.
 
-  The second is the candidate. A change to what is held is a format change, to settle before the format freezes,
-  with the carrier's giving again stated as a requirement. End moves are held apart, 4 per seat at one index, and only
-  after the log's step below in its state: a seat has one per step the log has had there, so passing 4 takes the log
-  below changing more than four times, which is this same point, reached through the moves below
+  The second is the candidate. A change to what is held is a format change, to settle before the format freezes, with
+  the carrier's giving again a requirement (pp-specs PL017 C3). End moves are held apart, 4 per seat at one index, and
+  only after the log's step below in its state: a seat has one per step the log has had there, so passing 4 takes the
+  log below changing more than four times, which is this same point, reached through the moves below
   (`EndMovesAfterNoStepOrInAnotherStateDoNotPushOutTheRealOne`).
 - **The seed in memory** is plain bytes (`Seed`); it moves to pp-cpp-common's type for secret bytes, wiped when freed,
   once that exists.

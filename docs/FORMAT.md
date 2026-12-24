@@ -156,6 +156,7 @@ is no bytes, so its hash is `SHA-256("pp-play-state-v1" ‖ u64 0)`. A move whos
 | a move's `payload` | 1024 bytes |
 | a reveal's sealed payload | 992 bytes |
 | `rules` | 1 or more |
+| a move's `index` | below 512: a match is at most 512 indices long, and every game's rules end it before (pp-specs PL017) |
 
 What a device holds of a match besides its log is bounded too, so that no one can make it hold moves without end:
 
@@ -166,6 +167,7 @@ What a device holds of a match besides its log is bounded too, so that no one ca
 | one seat at one index | 4 moves held (a person's devices, and a move made again after losing its index), end moves not counted; a further different one is refused |
 | one seat's end moves at one index | held only after the log's step below and fitting there (its state); one after a step not held, or in another state, is refused for now and taken when the carrier gives it again. 4 held, apart from its other moves: one per step the log has had below, so passing 4 takes the log below changing that often |
 | acceptances of one seat | 4 held; a further different one is refused |
+| records of one person | a device makes no more than 4096 in one match: 4 moves and 4 end moves at each of 512 indices, the most the match holds of one seat. A carrier takes no more than that either, counted without reading them (pp-specs PL017 C7), and answers "never" past it |
 
 A person's devices make one acceptance, so an honest seat never comes near the acceptance limit. Moves at one index
 are different: a person acting on several devices out of touch with each other, across forks and restarts, can pass 4

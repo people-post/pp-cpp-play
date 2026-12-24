@@ -30,6 +30,8 @@ enum class Due : uint8_t {
   Reveal,  // reveal it, now that every seat has committed
   Stuck,   // this seat waits on a secret of its own that this device's seed no longer opens (the account's key
            // changed, pp-specs PL010): after the start only giving up goes on; before it the match does not start
+  Barred,  // the carrier takes no more records of this person in this match (pp-specs PL017 C7): it makes nothing more
+           // and waits; the others end the match without this seat
 };
 
 /** What became of a record handed to a match. */
@@ -88,6 +90,13 @@ public:
   std::vector<Bytes> takeOutbox();
   /** Whether there are records to hand to the carrier. */
   bool hasOutbox() const { return !outbox_.empty(); }
+  /** Records the carrier did not take now, oldest first: back at the front of the outbox, for the next exchange. */
+  void putBack(std::vector<Bytes> records);
+  /** The carrier will never take another record of this person in this match (pp-specs PL017 C7): the outbox is
+   *  dropped and the match makes nothing more on this device; it still receives. Not kept across a restart: the carrier
+   *  says it again. */
+  void bar();
+  bool barred() const { return barred_; }
 
   const MatchId& id() const { return id_; }
   const Invitation& invitation() const { return invitation_; }
@@ -200,6 +209,7 @@ private:
   bool madeTheCommitHere() const;
   void resendLost();
   void startIfReady();
+  Roe<void> mayMake() const;
   Digest ownStartSecret() const { return startSecret(seed_, invitation_.nonce); }
   const Acceptance* acceptanceFor(Seat seat, const Digest& hash) const;
   bool awaitsAcceptance(const Move& start) const;
@@ -246,6 +256,7 @@ private:
   std::vector<Sealed> sealed_; // this device's sealed choices not finished with
   std::vector<RevealedOn> revealedOn_;
   std::vector<Bytes> outbox_;
+  bool barred_ = false;
 
   friend struct MatchProbe; // the tests' look inside (settling from index 0, to compare)
 };

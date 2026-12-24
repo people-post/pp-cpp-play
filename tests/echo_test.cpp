@@ -307,6 +307,31 @@ TEST(Echo, ThreeDevicesPlayRoundsThroughTheKit) {
     EXPECT_EQ(m.outcome(), (Outcome{Outcome::Kind::Drawn, {}})) << "two points each";
 }
 
+TEST(Echo, ItsLongestMatchEndsBeforeTheKitsLongest) {
+  // 64 rounds, the most the options allow, of four steps each (pp-specs PL017: a match is at most
+  // limit::kMatchIndices long). Seats do not lengthen it: a step holds every seat's move.
+  Three t(64);
+  for (size_t round = 0; round < 64; ++round) {
+    const Echo::View v = t.view();
+    ASSERT_TRUE(t.seat[v.setter].play(kTopics));
+    t.deliver();
+    ASSERT_TRUE(t.seat[v.picker].play(kOptions));
+    t.deliver();
+    const uint8_t choice = 1;
+    for (Seat k = 0; k < 3; ++k)
+      ASSERT_TRUE(t.seat[k].commit(std::span(&choice, 1)));
+    t.deliver();
+    for (Seat k = 0; k < 3; ++k)
+      ASSERT_TRUE(t.seat[k].reveal());
+    t.deliver();
+  }
+  for (Match& m : t.seat) {
+    EXPECT_TRUE(m.outcome());
+    EXPECT_EQ(m.length(), 1u + 64 * 4);
+    EXPECT_LT(m.length(), limit::kMatchIndices);
+  }
+}
+
 TEST(Echo, AnEndingWhenThePickerHoldsBackItsRevealScoresThePickerNothing) {
   // The guessers reveal, the picker does not; the two guessers end the match. Every revealed guess counts as right,
   // so the picker gains nothing by holding back once it has seen the guesses.

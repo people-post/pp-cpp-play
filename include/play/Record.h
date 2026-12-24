@@ -47,6 +47,12 @@ inline constexpr size_t kHeldPerSeat = 4;
 inline constexpr size_t kKeptEntries = 64;
 // Commit moves kept for one sealed choice (a commit made again each time it loses its index).
 inline constexpr size_t kCommitsPerChoice = 8;
+// A match is at most this many indices long: a move at a later index is refused, and every game's rules end a match
+// before it (pp-specs PL017; docs/FORMAT.md § Limits).
+inline constexpr uint64_t kMatchIndices = 512;
+// The most records of one person a carrier takes in one match (PL017 C7): 4 moves and 4 end moves at each index, the
+// most a match holds of one seat there, over the longest match. A device makes no more than this of its own.
+inline constexpr size_t kPerPerson = 2 * kHeldPerSeat * kMatchIndices;
 } // namespace limit
 
 enum class Action : uint8_t {
