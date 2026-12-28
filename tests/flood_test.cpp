@@ -130,5 +130,136 @@ TEST(Flood, SevenOfEightSeatsSendAllTheyMayAsForksAndADeviceHoldsThemAtACostPerR
   }
 }
 
+// Seats in a sealed round, every round: each picks 0 to 9. No end.
+class SealedWide final : public Rules {
+public:
+  std::string_view game() const override { return "sealed-wide"; }
+  uint32_t version() const override { return 1; }
+  size_t maxStateBytes() const override { return 3; }
+  // state: rounds, the seats that revealed in this one (a bit each), players
+  Roe<Bytes> start(size_t players, std::span<const uint8_t>, const Digest&) const override {
+    return Bytes{0, 0, static_cast<uint8_t>(players)};
+  }
+  Turn turn(std::span<const uint8_t> s) const override {
+    Turn t{TurnKind::Sealed, {}};
+    for (Seat k = 0; k < s[2]; ++k)
+      t.seats.push_back(k);
+    return t;
+  }
+  Roe<Bytes> play(std::span<const uint8_t> s, Seat seat, std::span<const uint8_t> m) const override {
+    if (seat >= s[2] || m.size() != 1 || m[0] > 9 || (s[1] >> seat & 1))
+      return Error("not allowed");
+    Bytes next(s.begin(), s.end());
+    next[1] = static_cast<uint8_t>(next[1] | 1 << seat);
+    if (next[1] == (1 << s[2]) - 1) {
+      ++next[0];
+      next[1] = 0;
+    }
+    return next;
+  }
+  std::optional<Outcome> outcome(std::span<const uint8_t>) const override { return std::nullopt; }
+};
+
+Digest commitmentFor(const MatchId& match, uint64_t exchange, Seat seat, const Digest& secret, uint8_t choice) {
+  std::array<uint8_t, 8> at{};
+  for (int k = 0; k < 8; ++k)
+    at[7 - k] = static_cast<uint8_t>(exchange >> (8 * k));
+  const uint8_t s = seat;
+  return labelledHash(label::kCommit, {std::span<const uint8_t>(match.bytes), at, std::span<const uint8_t>(&s, 1),
+                                       std::span<const uint8_t>(secret), std::span(&choice, 1)});
+}
+
+TEST(Flood, SealedRoundsCostAStepTriedPerCommitmentWhateverTheRevealsName) {
+  // Eight seats in a sealed round. `flooding` seats each send as many commitments as they may with a reveal opening
+  // each, the reveals naming steps that are not there; the rest one commitment and its reveal, naming the step of the
+  // first commitment of each seat. Given reveals first or commitments first, a device hashes about one step of several
+  // per commitment: with one seat flooding it finds that step among the flooding seat's commitments, and with more
+  // it forms none of theirs but the lowest (pp-specs PL018).
+  const auto rules = std::make_shared<SealedWide>();
+  std::vector<PlayerId> people;
+  for (int k = 0; k < 8; ++k)
+    people.push_back(PlayerId{"seat" + std::to_string(k)});
+  testing::Counting random{1};
+  Match inviter = std::move(*Match::invite(rules, people, people[0], {}, testing::seedOf(people[0]), random));
+  const Bytes invitation = inviter.takeOutbox().front();
+  std::vector<std::pair<PlayerId, Bytes>> sent;
+  for (size_t k = 1; k < 8; ++k) {
+    Match m = std::move(*Match::open(invitation, people[0], rules, people[k], testing::seedOf(people[k])));
+    ASSERT_TRUE(m.accept());
+    for (Bytes& b : m.takeOutbox())
+      sent.emplace_back(people[k], std::move(b));
+  }
+  for (const auto& [from, b] : sent)
+    inviter.receive(from, b);
+  for (Bytes& b : inviter.takeOutbox())
+    sent.emplace_back(people[0], std::move(b));
+  const auto aDevice = [&] {
+    Match m = std::move(*Match::open(invitation, people[0], rules, people[7], testing::seedOf(people[7])));
+    for (const auto& [from, b] : sent)
+      m.receive(from, b);
+    return m;
+  };
+  const Match device = aDevice();
+  ASSERT_EQ(device.length(), 1u);
+  const MoveHash start = MatchProbe::logAt(device, 0);
+  const Bytes state{0, 0, 8};
+  constexpr size_t n = limit::kPerPerson / 2 - 1;
+  for (const size_t flooding : {size_t{1}, size_t{7}}) {
+    // Each seat's commitments, its first with the choice its seat number, and the step of the first of each.
+    std::vector<std::vector<std::pair<Bytes, Bytes>>> made(8); // per seat: commitment, its reveal's payload
+    for (Seat seat = 0; seat < 8; ++seat) {
+      for (size_t j = 0; j < (seat < flooding ? n : 1); ++j) {
+        Digest secret{};
+        secret[0] = seat;
+        secret[1] = static_cast<uint8_t>(j >> 8);
+        secret[2] = static_cast<uint8_t>(j);
+        const uint8_t choice = seat;
+        const Digest value = commitmentFor(device.id(), 1, seat, secret, choice);
+        const Move commit{
+            device.id(), 1, start, seat, stateHashOf(1, state), Action::Commit, Bytes(value.begin(), value.end())};
+        Bytes payload(secret.begin(), secret.end());
+        payload.push_back(choice);
+        made[seat].emplace_back(*encode(commit), std::move(payload));
+      }
+    }
+    std::vector<MoveHash> firsts;
+    for (Seat seat = 0; seat < 8; ++seat)
+      firsts.push_back(moveHashOf(made[seat].front().first));
+    const MoveHash step = stepHashOf(firsts);
+    std::vector<std::pair<PlayerId, Bytes>> commits, reveals;
+    for (Seat seat = 0; seat < 8; ++seat) {
+      for (size_t j = 0; j < made[seat].size(); ++j) {
+        commits.emplace_back(people[seat], made[seat][j].first);
+        MoveHash names = step;
+        if (j > 0) {
+          names = MoveHash{};
+          names.bytes[0] = static_cast<uint8_t>(j >> 8);
+          names.bytes[1] = static_cast<uint8_t>(j);
+        }
+        const Move reveal{device.id(), 2, names, seat, stateHashOf(2, state), Action::Reveal, made[seat][j].second};
+        reveals.emplace_back(people[seat], *encode(reveal));
+      }
+    }
+    for (const bool revealsFirst : {true, false}) {
+      Match m = aDevice();
+      const uint64_t tried = MatchProbe::stepsTried(m);
+      for (const auto& [from, b] : revealsFirst ? reveals : commits)
+        ASSERT_NE(m.receive(from, b), Receipt::Refused);
+      for (const auto& [from, b] : revealsFirst ? commits : reveals)
+        ASSERT_NE(m.receive(from, b), Receipt::Refused);
+      const uint64_t all = MatchProbe::stepsTried(m) - tried;
+      const size_t records = commits.size() + reveals.size();
+      std::fprintf(stderr, "%zu seats flooding, %s first: %zu records, %llu steps of several tried\n", flooding,
+                   revealsFirst ? "reveals" : "commitments", records, static_cast<unsigned long long>(all));
+      EXPECT_LE(all, 2 * records);
+      if (flooding == 1) {
+        EXPECT_EQ(MatchProbe::logAt(m, 1), step) << "the step the others revealed on is found";
+        EXPECT_EQ(m.length(), 3u);
+      }
+      EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
+    }
+  }
+}
+
 } // namespace
 } // namespace pp::play

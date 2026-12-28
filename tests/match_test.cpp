@@ -161,13 +161,61 @@ TEST(Match, AMoveFromSomeoneButItsSeatsPersonIsRefused) {
 
 TEST(Match, OnlyTheAcceptanceTheStartNamesCounts) {
   Table t = aStartedMatch();
-  // Bob accepts again after seeing Alice's secret in the start: refused.
+  // Bob accepts again after seeing Alice's secret in the start: held like any record (pp-specs PL018), and nothing
+  // changes, since the start names the first.
   Counting other{200};
   Acceptance again;
   again.match = matchOf(t, 0).id();
   again.seat = 1;
   other.fill(again.secret);
-  EXPECT_EQ(matchOf(t, 0).receive(kBob, *encode(again)), Receipt::Refused);
+  const Bytes later = *encode(again);
+  Match& alice = matchOf(t, 0);
+  const auto length = alice.length();
+  const Bytes state = alice.state();
+  EXPECT_EQ(alice.receive(kBob, later), Receipt::Taken);
+  EXPECT_EQ(alice.receive(kBob, later), Receipt::Duplicate);
+  EXPECT_EQ(alice.length(), length);
+  EXPECT_EQ(alice.state(), state);
+  EXPECT_TRUE(MatchProbe::settlesAsFromZero(alice));
+}
+
+TEST(Match, DevicesHoldTheSameAcceptancesWhenTheyCameAndSettleTheSameOnTwoStarts) {
+  // A second start naming another acceptance of Bob's: a device that had that acceptance before the first start and
+  // one that had it after hold the same, and settle the same, in every order.
+  Table t = aStartedMatch();
+  Counting other{200};
+  Acceptance again;
+  again.match = matchOf(t, 0).id();
+  again.seat = 1;
+  other.fill(again.secret);
+  const Bytes later = *encode(again);
+  auto inviter = Match::open(t.invitation, kAlice, t.rules, kAlice, testing::seedOf(kAlice));
+  ASSERT_TRUE(inviter);
+  ASSERT_EQ(inviter->receive(kBob, later), Receipt::Taken);
+  const auto made = inviter->takeOutbox();
+  ASSERT_FALSE(made.empty()) << "the inviter's device starts on the acceptance it holds";
+  std::vector<std::pair<PlayerId, Bytes>> records;
+  for (const auto& [from, bytes] : t.sent)
+    if (!std::holds_alternative<Invitation>(*decode(bytes)))
+      records.emplace_back(from, bytes);
+  records.emplace_back(kBob, later);
+  records.emplace_back(kAlice, made.front());
+  std::sort(records.begin(), records.end());
+  std::optional<MoveHash> first;
+  size_t orders = 0;
+  do {
+    auto m = Match::open(t.invitation, kAlice, t.rules, kBob, testing::seedOf(kBob));
+    ASSERT_TRUE(m);
+    for (const auto& [from, bytes] : records)
+      EXPECT_NE(m->receive(from, bytes), Receipt::Refused) << "order " << orders;
+    ASSERT_GE(m->length(), 1u);
+    if (!first)
+      first = MatchProbe::logAt(*m, 0);
+    EXPECT_EQ(MatchProbe::logAt(*m, 0), *first) << "order " << orders;
+    EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m));
+    ++orders;
+  } while (std::next_permutation(records.begin(), records.end()));
+  EXPECT_GE(orders, 6u);
 }
 
 // Bob's two devices play different moves at one index; `bobs` hands back both moves' bytes, lower hash first.

@@ -12,11 +12,13 @@
 #include "play/Seed.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace pp::play {
@@ -205,8 +207,16 @@ private:
     // The moves held at the next index that name it and fit after it:
     uint8_t enders = 0;                           // the seats with an end move
     std::map<Seat, uint8_t> commitments;          // the commitments of each seat, counted up to two (PL016)
-    std::map<Seat, std::set<MoveHash>> turnMoves; // in a turn of several seats, each seat's moves
+    std::map<Seat, std::set<MoveHash>> turnMoves; // each seat's moves of the turn
     std::optional<MoveHash> outOfStep;            // the lowest hash of those that fit but for their state hash
+    // The steps of several moves formed after it (pp-specs PL018): each seat's lowest hash, and the steps of
+    // commitments that reveals at the index above name, found among the commitments those reveals open.
+    std::optional<MoveHash> lowest;                                  // the step of each seat's lowest hash
+    std::map<std::pair<Seat, Digest>, std::set<MoveHash>> commitsBy; // the commitments, by seat and value
+    std::map<Seat, std::set<MoveHash>> opened;                       // ... a reveal of their seat opens
+    bool ambiguous = false;                                          // two seats or more with several opened
+    std::map<MoveHash, std::vector<MoveHash>> tuples;                // the steps of opened ones, by hash
+    std::set<MoveHash> named;                                        // ... formed: a reveal names each
     // What the log reads off its children (docs/KIT.md § The log):
     std::set<Rank> ranked[3]; // its children by Kind
     Node* best = nullptr;     // the child its settled branch goes on to
@@ -227,13 +237,22 @@ private:
   void place(const MoveHash& hash, const Held& m);
   // A move held at the next index naming `p`, judged after it: what it adds there.
   void judge(Node& p, const MoveHash& hash, const Held& m);
-  // The steps of several moves after `p` again, from each seat's lowest hash and the reveals at the index above.
-  void reformSeveral(Node& p);
+  // The step of each seat's lowest hash after `p`, once every seat of the turn has a move there.
+  void formLowest(Node& p);
+  // A commitment held after `p` that a reveal of its seat opens: the steps it can make with the others' opened ones.
+  void openCommit(Node& p, Seat seat, const MoveHash& hash);
+  // A step of commitments after `p` that a reveal names, formed.
+  void formNamed(Node& p, const MoveHash& step);
+  Candidate candidateOf(uint64_t index, std::vector<MoveHash> hashes) const;
   void addChild(Node& p, Candidate step);
   void removeChild(Node& p, const MoveHash& hash);
   // What the log reads off `n`'s children, and its rank among its parent's.
   void read(Node& n);
-  void readDown(Node* n); // from `n` to the root
+  // A node whose own moves or children changed, to be read again; then its parent, the deepest first (flush).
+  void dirty(Node* n);
+  // The moves waiting to be judged after the steps they name, then the nodes to read: kept as lists, not as calls in
+  // calls, so a long chain given newest first does not take a deep stack.
+  void flush();
   // The tree from nothing, then the log.
   void rebuild();
   // The log from the tree: its steps, the lowest standing ending or double, a give-up scored, a move out of step.
@@ -313,13 +332,20 @@ private:
   std::unique_ptr<Node> root_;
   std::map<std::pair<uint64_t, MoveHash>, Node> nodes_;
   std::vector<Node*> logNodes_;
-  // The moves held by index and the step they name; the commitments held by index and commitment; the reveals held
-  // by index and the step they name, with the commitment each opens of its seat.
+  std::vector<std::pair<Node*, MoveHash>> toJudge_;
+  std::map<std::pair<uint64_t, MoveHash>, Node*, std::greater<>> dirty_;
+  // The moves held by index and the step they name; the commitments held by index and value; the steps reveals name,
+  // by index; the reveals held by index, seat and the commitment each opens; the starts held by the acceptances they
+  // name.
   std::map<std::pair<uint64_t, MoveHash>, std::set<MoveHash>> naming_;
+  std::map<uint64_t, std::set<MoveHash>> turnNaming_; // the steps the turn's moves held at an index name
   std::map<std::pair<uint64_t, Digest>, std::set<MoveHash>> commitmentsAt_;
-  std::map<uint64_t, std::map<MoveHash, std::map<Seat, std::set<Digest>>>> opened_;
+  std::set<std::pair<uint64_t, MoveHash>> namedByReveal_;
+  std::map<std::tuple<uint64_t, Seat, Digest>, std::set<MoveHash>> revealsOpening_;
+  std::map<Digest, std::set<MoveHash>> startsNaming_;
   std::map<Seat, size_t> movesOf_;    // the moves held of each seat
   mutable uint64_t stepsApplied_ = 0; // each a call into the rules: the work of settling, for the tests
+  uint64_t stepsTried_ = 0;           // each a step of several moves hashed, formed or not: the same
   std::vector<Sealed> sealed_;        // this device's sealed choices not finished with
   std::vector<RevealedOn> revealedOn_;
   std::vector<Bytes> outbox_;

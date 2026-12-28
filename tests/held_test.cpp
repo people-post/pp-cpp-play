@@ -7,13 +7,17 @@
 // same.
 
 #include "play/Match.h"
+#include "play/Hash.h"
 #include "play/games/FourInARow.h"
+#include "fork.h"
+#include "games.h"
 #include "probe.h"
 #include "table.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -590,6 +594,253 @@ TEST(Held, AnEndingCompletedOnTheHeavierBranchBringsTheMatchBackOnTheOneEverySea
   EXPECT_EQ(m.length(), i + 5);
   EXPECT_EQ(MatchProbe::seatsOnLogFrom(m, i + 1), 3u);
   EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
+}
+
+// A commitment as a seat that does not follow the kit makes it (docs/FORMAT.md § Values made from secrets).
+Digest commitmentFor(const MatchId& match, uint64_t exchange, Seat seat, const Digest& secret,
+                     std::span<const uint8_t> choice) {
+  std::array<uint8_t, 8> at{};
+  for (int k = 0; k < 8; ++k)
+    at[7 - k] = static_cast<uint8_t>(exchange >> (8 * k));
+  const uint8_t s = seat;
+  return labelledHash(label::kCommit, {std::span<const uint8_t>(match.bytes), at, std::span<const uint8_t>(&s, 1),
+                                       std::span<const uint8_t>(secret), choice});
+}
+
+// A second commitment of a seat for the step of commitments `commit` is in, and a reveal that opens it naming
+// `step`: what a seat that does not follow the kit can send after the others played on. `lower`: a second commitment
+// with a lower hash than `commit`.
+std::pair<Bytes, Bytes> aSecondCommitmentAndItsReveal(const Bytes& commit, const MoveHash& step, bool lower) {
+  const Move real = std::get<Move>(*decode(commit));
+  const uint8_t choice = 9;
+  for (uint8_t v = 1;; ++v) {
+    Digest secret{};
+    secret[0] = v;
+    const Digest value = commitmentFor(real.match, real.index, real.seat, secret, std::span(&choice, 1));
+    Move second = real;
+    second.payload.assign(value.begin(), value.end());
+    Bytes bytes = *encode(second);
+    if (lower && !(moveHashOf(bytes) < moveHashOf(commit)))
+      continue;
+    Move reveal = real;
+    reveal.index = real.index + 1;
+    reveal.previous = step;
+    reveal.action = Action::Reveal;
+    reveal.state = StateHash{};
+    reveal.payload.assign(secret.begin(), secret.end());
+    reveal.payload.push_back(choice);
+    return {std::move(bytes), *encode(reveal)};
+  }
+}
+
+// High card, where a give-up is scored on the points so far.
+class HighCardOnPoints final : public Rules {
+public:
+  std::string_view game() const override { return base_.game(); }
+  uint32_t version() const override { return 1; }
+  size_t maxStateBytes() const override { return base_.maxStateBytes(); }
+  Roe<Bytes> start(size_t n, std::span<const uint8_t> o, const Digest& c) const override {
+    return base_.start(n, o, c);
+  }
+  Turn turn(std::span<const uint8_t> s) const override { return base_.turn(s); }
+  Roe<Bytes> play(std::span<const uint8_t> s, Seat seat, std::span<const uint8_t> m) const override {
+    return base_.play(s, seat, m);
+  }
+  std::optional<Outcome> outcome(std::span<const uint8_t> s) const override { return base_.outcome(s); }
+  std::optional<Outcome> gaveUp(std::span<const uint8_t> s, Seat, std::span<const HeldMove>) const override {
+    if (s[2] == s[3])
+      return Outcome{Outcome::Kind::Drawn, {}};
+    return Outcome{Outcome::Kind::Won, {static_cast<Seat>(s[2] > s[3] ? 0 : 1)}};
+  }
+
+private:
+  testing::HighCard base_;
+};
+
+TEST(Held, ARevealOpeningASeatsSecondCommitmentDoesNotTakeAwayTheStepItNames) {
+  // Two rounds of high card, Bob wins both. Alice then sends a second commitment for round one with a lower hash, and
+  // a reveal naming round one's step of commitments that opens it. The step is still found by its hash among the
+  // commitments the reveals open (pp-specs PL018), her double is void (every seat played on, PL016), and Bob has won,
+  // in every place the two records can take among the others, in the order sent and the reverse.
+  testing::Fork f(std::make_shared<HighCardOnPoints>());
+  size_t first = 0;
+  for (const auto& [a, b] : {std::pair<uint8_t, uint8_t>{3, 7}, {2, 8}}) {
+    ASSERT_TRUE(f.a1->commit(std::span(&a, 1)));
+    const size_t commit = f.take(*f.a1, kAlice);
+    first = first ? first : commit;
+    f.giveOne(*f.b1, commit);
+    ASSERT_TRUE(f.b1->commit(std::span(&b, 1)));
+    f.giveOne(*f.a1, f.take(*f.b1, kBob));
+    ASSERT_TRUE(f.a1->reveal());
+    ASSERT_TRUE(f.b1->reveal());
+    f.giveOne(*f.b1, f.take(*f.a1, kAlice));
+    f.giveOne(*f.a1, f.take(*f.b1, kBob));
+  }
+  f.give(*f.b2, 0);
+  ASSERT_EQ(f.b2->outcome(), (Outcome{Outcome::Kind::Won, {1}}));
+  const auto [second, reveal] = aSecondCommitmentAndItsReveal(f.sent[first].second, MatchProbe::logAt(*f.b2, 1), true);
+  std::vector<std::pair<PlayerId, Bytes>> honest;
+  for (const auto& [from, b] : f.sent)
+    if (!std::holds_alternative<Invitation>(*decode(b)))
+      honest.emplace_back(from, b);
+  size_t orders = 0;
+  for (bool reversed : {false, true}) {
+    if (reversed)
+      std::reverse(honest.begin(), honest.end());
+    for (size_t i = 0; i <= honest.size(); ++i) {
+      for (size_t j = 0; j <= honest.size() + 1; ++j) {
+        auto records = honest;
+        records.insert(records.begin() + static_cast<long>(i), {kAlice, second});
+        records.insert(records.begin() + static_cast<long>(j), {kAlice, reveal});
+        auto m = Match::open(f.invitation, kAlice, f.rules, kBob, testing::seedOf(kBob));
+        ASSERT_TRUE(m);
+        for (const auto& [from, b] : records)
+          m->receive(from, b);
+        EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::Won, {1}})) << "order " << orders;
+        EXPECT_EQ(m->length(), f.b2->length()) << "order " << orders;
+        EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m)) << "order " << orders;
+        ++orders;
+      }
+    }
+  }
+  EXPECT_GT(orders, 200u);
+}
+
+// Three seats; each sealed round, every seat picks 0 to 9, and the round counts. No end.
+class SealedRounds final : public Rules {
+public:
+  std::string_view game() const override { return "sealed-rounds"; }
+  uint32_t version() const override { return 1; }
+  size_t maxStateBytes() const override { return 3; }
+  // state: rounds, the seats that revealed in this one (a bit each), players
+  Roe<Bytes> start(size_t players, std::span<const uint8_t>, const Digest&) const override {
+    return Bytes{0, 0, static_cast<uint8_t>(players)};
+  }
+  Turn turn(std::span<const uint8_t> s) const override {
+    Turn t{TurnKind::Sealed, {}};
+    for (Seat k = 0; k < s[2]; ++k)
+      t.seats.push_back(k);
+    return t;
+  }
+  Roe<Bytes> play(std::span<const uint8_t> s, Seat seat, std::span<const uint8_t> m) const override {
+    if (seat >= s[2] || m.size() != 1 || m[0] > 9 || (s[1] >> seat & 1))
+      return Error("not allowed");
+    Bytes next(s.begin(), s.end());
+    next[1] = static_cast<uint8_t>(next[1] | 1 << seat);
+    if (next[1] == (1 << s[2]) - 1) {
+      ++next[0];
+      next[1] = 0;
+    }
+    return next;
+  }
+  std::optional<Outcome> outcome(std::span<const uint8_t>) const override { return std::nullopt; }
+};
+
+// Three seats, three devices, two sealed rounds played; `commits[k]` and the log's steps of commitments of round one.
+struct ThreeSealed {
+  std::shared_ptr<const Rules> rules = std::make_shared<SealedRounds>();
+  std::vector<PlayerId> people{PlayerId{"zero"}, PlayerId{"one"}, PlayerId{"two"}};
+  Bytes invitation;
+  Records sent;
+  std::vector<std::optional<Match>> devices;
+  std::vector<Bytes> commits; // round one's, by seat
+
+  void post(size_t k) {
+    for (Bytes& b : devices[k]->takeOutbox()) {
+      for (auto& d : devices)
+        d->receive(people[k], b);
+      sent.emplace_back(people[k], std::move(b));
+    }
+  }
+  Match fresh() const {
+    auto m = Match::open(invitation, people[0], rules, people[2], testing::seedOf(people[2]));
+    for (const auto& [from, b] : sent)
+      m->receive(from, b);
+    return std::move(*m);
+  }
+};
+
+ThreeSealed twoSealedRounds() {
+  ThreeSealed t;
+  testing::Counting random{1};
+  t.devices.emplace_back(
+      std::move(*Match::invite(t.rules, t.people, t.people[0], {}, testing::seedOf(t.people[0]), random)));
+  t.invitation = t.devices[0]->takeOutbox().front();
+  for (size_t k = 1; k < 3; ++k)
+    t.devices.emplace_back(
+        std::move(*Match::open(t.invitation, t.people[0], t.rules, t.people[k], testing::seedOf(t.people[k]))));
+  for (size_t k = 1; k < 3; ++k) {
+    EXPECT_TRUE(t.devices[k]->accept());
+    t.post(k);
+  }
+  t.post(0); // the start
+  for (uint8_t round = 0; round < 2; ++round) {
+    for (size_t k = 0; k < 3; ++k) {
+      const uint8_t choice = static_cast<uint8_t>(k + round);
+      EXPECT_TRUE(t.devices[k]->commit(std::span(&choice, 1)));
+      t.post(k);
+      if (round == 0)
+        t.commits.push_back(t.sent.back().second);
+    }
+    for (size_t k = 0; k < 3; ++k) {
+      EXPECT_TRUE(t.devices[k]->reveal());
+      t.post(k);
+    }
+  }
+  return t;
+}
+
+TEST(Held, OneSeatsRevealsOpeningTwoOfItsCommitmentsLeaveTheMatchGoingOn) {
+  // Seat 0 sends a second commitment for round one, lower than its first, and a reveal naming round one's step that
+  // opens it, after every seat played round two: the step is found (one seat with two opened), and the double is void.
+  const ThreeSealed t = twoSealedRounds();
+  Match m = t.fresh();
+  ASSERT_EQ(m.length(), 5u);
+  const MoveHash roundOne = MatchProbe::logAt(m, 1);
+  const auto [second, reveal] = aSecondCommitmentAndItsReveal(t.commits[0], roundOne, true);
+  m.receive(t.people[0], second);
+  m.receive(t.people[0], reveal);
+  EXPECT_FALSE(m.outcome());
+  EXPECT_EQ(m.length(), 5u);
+  EXPECT_EQ(MatchProbe::logAt(m, 1), roundOne);
+  EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
+}
+
+TEST(Held, TwoSeatsRevealsOpeningTwoOfTheirCommitmentsEndTheMatchAsAGiveUpAtTheExchange) {
+  // Seats 0 and 1 each send a second commitment for round one, lower than their first, and a reveal naming round
+  // one's step that opens it. Two seats each with two commitments their reveals open: no step of them is formed by
+  // search but the lowest, so round one's step goes, with round two on it; the doubles stand, and the match ends as
+  // seat 0's give-up at round one's reveals, seat 2's reveal handed to the rules (pp-specs PL016, PL018). In every
+  // order of the four records, after the others and before them.
+  const ThreeSealed t = twoSealedRounds();
+  const MoveHash roundOne = MatchProbe::logAt(t.fresh(), 1);
+  Records forged;
+  for (size_t k = 0; k < 2; ++k) {
+    const auto [second, reveal] = aSecondCommitmentAndItsReveal(t.commits[k], roundOne, true);
+    forged.emplace_back(t.people[k], second);
+    forged.emplace_back(t.people[k], reveal);
+  }
+  std::sort(forged.begin(), forged.end());
+  size_t orders = 0;
+  do {
+    for (bool before : {false, true}) {
+      auto m = Match::open(t.invitation, t.people[0], t.rules, t.people[2], testing::seedOf(t.people[2]));
+      ASSERT_TRUE(m);
+      if (before)
+        for (const auto& [from, b] : forged)
+          m->receive(from, b);
+      for (const auto& [from, b] : t.sent)
+        m->receive(from, b);
+      if (!before)
+        for (const auto& [from, b] : forged)
+          m->receive(from, b);
+      EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::GaveUp, {0}})) << "order " << orders;
+      EXPECT_EQ(m->length(), 2u) << "order " << orders;
+      EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m)) << "order " << orders;
+    }
+    ++orders;
+  } while (std::next_permutation(forged.begin(), forged.end()));
+  EXPECT_EQ(orders, 24u);
 }
 
 } // namespace

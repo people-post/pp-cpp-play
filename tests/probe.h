@@ -6,6 +6,7 @@
 
 #include "play/Match.h"
 
+#include <optional>
 #include <set>
 
 namespace pp::play {
@@ -38,6 +39,23 @@ struct MatchProbe {
   // The steps in the tree, and the steps applied (each a call into the rules) since the match was made.
   static size_t steps(const Match& m) { return m.nodes_.size(); }
   static uint64_t stepsApplied(const Match& m) { return m.stepsApplied_; }
+  // Whether the tree holds the step `hash` at `index`; the hash of the step it is under, if it does.
+  static bool holdsStep(const Match& m, uint64_t index, const MoveHash& hash) {
+    return m.nodes_.contains({index, hash});
+  }
+  static std::optional<MoveHash> stepBefore(const Match& m, uint64_t index, const MoveHash& hash) {
+    const auto it = m.nodes_.find({index, hash});
+    if (it == m.nodes_.end() || !it->second.parent)
+      return std::nullopt;
+    return it->second.parent->parent ? it->second.parent->step.hash : MoveHash{m.id().bytes};
+  }
+  // Whether two seats or more have several commitments their reveals open after the step `hash` at `index`.
+  static bool ambiguousAfter(const Match& m, uint64_t index, const MoveHash& hash) {
+    const auto it = m.nodes_.find({index, hash});
+    return it != m.nodes_.end() && it->second.ambiguous;
+  }
+  // The steps of several moves hashed, formed or not.
+  static uint64_t stepsTried(const Match& m) { return m.stepsTried_; }
 
   // Whether what the match holds now is what settling from index 0 gives (it is settled from index 0 after).
   static bool settlesAsFromZero(Match& m) {

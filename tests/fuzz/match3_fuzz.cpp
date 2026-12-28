@@ -8,21 +8,27 @@
 //   0xb9–0xc7   the carrier: the records of one seat ((byte − 0xb9) / 5) reach one device ((byte − 0xb9) % 5)
 //   0xc8–0xcc   the carrier: every record sent so far reaches every device
 //   0xcd–0xd1   device byte − 0xcd dies and is opened again from what its product kept
+//   0xd2–0xd6   seat 1's person, not following the kit, sends a second commitment for the step its latest commitment
+//               is in, and a reveal that opens it, naming the step of commitments another seat's latest reveal names
 //   else        nothing
 //
 // Checked: PL014's sentence on every device at every record it takes: once an ending of end moves stands, records of
 // one seat alone leave the match with no outcome only onto a log on which every seat has a move from where it leaves
 // the old one (PL018: an ended step gives way only to a branch every seat played on). At the end, every device given
 // every record again until a pass brings nothing new, the devices agree, two fresh devices given the records in order
-// and in reverse agree with them, and each settles as from index 0.
+// and in reverse agree with them, and each settles as from index 0. And the reveals seat 1 sent that open its second
+// commitments take away no step of commitments a reveal of the kit names, unless two seats or more have several
+// commitments their own reveals open there (pp-specs PL018: then none of them is formed but the lowest).
 //
 // MATCH3_STATS=1 in the environment prints counts at exit; MATCH3_TRACE=1 traces every record.
 
+#include "play/Hash.h"
 #include "play/Match.h"
 #include "play/Record.h"
 #include "../people.h"
 #include "../probe.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -183,6 +189,15 @@ void traceMatch(const char* what, size_t d, const Match& m) {
   std::fprintf(stderr, "\n");
 }
 
+Digest commitmentFor(const MatchId& match, uint64_t exchange, Seat seat, const Digest& secret, uint8_t choice) {
+  std::array<uint8_t, 8> at{};
+  for (int k = 0; k < 8; ++k)
+    at[7 - k] = static_cast<uint8_t>(exchange >> (8 * k));
+  const uint8_t s = seat;
+  return labelledHash(label::kCommit, {std::span<const uint8_t>(match.bytes), at, std::span<const uint8_t>(&s, 1),
+                                       std::span<const uint8_t>(secret), std::span(&choice, 1)});
+}
+
 [[noreturn]] void fail(int why) {
   std::fprintf(stderr, "match3: check %d failed\n", why);
   std::abort();
@@ -221,6 +236,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   }
 
   std::vector<Sent> sent;
+  std::set<size_t> forged;          // the reveals seat 1 sent not following the kit, by place in `sent`
   std::vector<bool> seen[kDevices]; // which records each device was given
   // Per device: while an ending stands, the seats whose records it has taken since.
   std::optional<std::set<Seat>> since[kDevices];
@@ -351,6 +367,39 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         deliverTo(d, std::nullopt);
     } else if (byte < 0xd2) {
       restart(byte - 0xcd);
+    } else if (byte < 0xd7) {
+      collect();
+      std::optional<Move> commit;
+      for (size_t k = sent.size(); k-- > 0 && !commit;) {
+        const auto record = decode(sent[k].record);
+        if (record && std::holds_alternative<Move>(*record) && std::get<Move>(*record).action == Action::Commit &&
+            std::get<Move>(*record).seat == 1)
+          commit = std::get<Move>(*record);
+      }
+      std::optional<Move> named;
+      for (size_t k = sent.size(); commit && k-- > 0 && !named;) {
+        const auto record = decode(sent[k].record);
+        if (record && std::holds_alternative<Move>(*record) && std::get<Move>(*record).action == Action::Reveal &&
+            std::get<Move>(*record).index == commit->index + 1 && std::get<Move>(*record).seat != 1)
+          named = std::get<Move>(*record);
+      }
+      if (named) {
+        Digest secret{};
+        secret[0] = 0xf0;
+        secret[1] = byte;
+        secret[2] = static_cast<uint8_t>(i);
+        const uint8_t choice = byte % 3 + 1;
+        const Digest value = commitmentFor(devices[0]->id(), commit->index, 1, secret, choice);
+        Move second = *commit;
+        second.payload.assign(value.begin(), value.end());
+        Move reveal = *named;
+        reveal.seat = 1;
+        reveal.payload.assign(secret.begin(), secret.end());
+        reveal.payload.push_back(choice);
+        sent.push_back({2, *encode(second)});
+        sent.push_back({2, *encode(reveal)});
+        forged.insert(sent.size() - 1);
+      }
     }
     collect();
   }
@@ -412,6 +461,31 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     if (!same(*fresh, *devices[0]) || !MatchProbe::settlesAsFromZero(*fresh))
       fail(9);
+  }
+  // Without seat 1's reveals of its second commitments, which steps of commitments the kit's reveals name are held;
+  // with them, each still is, unless two seats or more have several commitments their own reveals open there.
+  if (!forged.empty()) {
+    auto without = Match::open(invitation, kZero, rules, kOne, pp::play::testing::seedOf(kOne));
+    if (!without)
+      fail(8);
+    for (bool more = true; more;) {
+      more = false;
+      for (size_t k = 0; k < sent.size(); ++k)
+        if (!forged.contains(k))
+          more = isNew(without->receive(kPeople[sent[k].from], sent[k].record)) || more;
+    }
+    for (size_t k = 0; k < sent.size(); ++k) {
+      const auto record = decode(sent[k].record);
+      if (forged.contains(k) || !record || !std::holds_alternative<Move>(*record))
+        continue;
+      const Move& m = std::get<Move>(*record);
+      if (m.action != Action::Reveal || m.index < 2)
+        continue;
+      const auto before = MatchProbe::stepBefore(*without, m.index - 1, m.previous);
+      if (before && !MatchProbe::holdsStep(*devices[0], m.index - 1, m.previous) &&
+          !MatchProbe::ambiguousAfter(*devices[0], m.index - 2, *before))
+        fail(10); // a reveal of seat 1's took away a step of commitments the kit revealed on
+    }
   }
   return 0;
 }
