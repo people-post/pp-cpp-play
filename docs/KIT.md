@@ -157,7 +157,8 @@ have both of its moves answered without the other person doing anything. Two cas
     bad roll, double, and the roll is gone), so the kit does not choose by where it stops.
   - **When it stands**, as an ending: unless every seat has a move above step c+1 on the branch the match settles on
     above the step at c−1 (§ Ending a match). Against an ending at c+1 the double is taken; otherwise the lowest index
-    stops the match. Of seats doubling in one step, the lower is named.
+    stops the match. Of seats doubling in one step, every one is named (`Outcome::Kind::GaveUp` with each of them,
+    not scored by the rules): two seats cannot double together to leave a third with the give-up of one of them.
   - **What a device does not do.** It makes no second sealed commitment for a step (from the choices it keeps), and
     none when it holds its seat's commitment for that step from any device (another device's, or its own given back
     after a restore). It commits for chance by itself only on its seat's seed, the one the seat started the match with

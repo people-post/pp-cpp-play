@@ -787,11 +787,12 @@ std::set<Seat> Match::doublers(uint64_t c) const {
 
 bool Match::stopAtDouble(uint64_t c) {
   // pp-specs PL016: two different commitments of one seat for one step of commitments count as that seat's
-  // give-up at the reveal index, standing as an ending does (Node::doubleStands, on the step they name).
+  // give-up at the reveal index, standing as an ending does (Node::doubleStands, on the step they name). Of seats
+  // doubling in one step, every one is named (pp-specs PL018): one seat's give-up is the rules' to score, several
+  // seats' the kit's.
   const std::set<Seat> doubled = doublers(c);
   if (doubled.empty())
     return false;
-  const Seat seat = *doubled.begin();
   uint64_t stop;
   std::vector<HeldMove> hands;
   if (c == log_.size()) {
@@ -831,8 +832,12 @@ bool Match::stopAtDouble(uint64_t c) {
     }
   }
   Position at = positions_[stop];
-  if (!at.outcome)
-    at.outcome = rules_->gaveUp(at.state, seat, hands).value_or(Outcome{Outcome::Kind::GaveUp, {seat}});
+  if (!at.outcome) {
+    std::optional<Outcome> scored;
+    if (doubled.size() == 1)
+      scored = rules_->gaveUp(at.state, *doubled.begin(), hands);
+    at.outcome = scored ? std::move(*scored) : Outcome{Outcome::Kind::GaveUp, {doubled.begin(), doubled.end()}};
+  }
   position_ = std::move(at);
   stop_ = stop;
   return true;

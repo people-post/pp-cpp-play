@@ -882,8 +882,8 @@ TEST(Held, TwoSeatsRevealsOpeningTwoOfTheirCommitmentsEndTheMatchAsAGiveUpAtTheE
   // Seats 0 and 1 each send a second commitment for round one, lower than their first, and a reveal naming round
   // one's step that opens it. Two seats each with two commitments their reveals open: no step of them is formed by
   // search but the lowest, so round one's step goes, with round two on it; the doubles stand, and the match ends as
-  // seat 0's give-up at round one's reveals, seat 2's reveal handed to the rules (pp-specs PL016, PL018). In every
-  // order of the four records, after the others and before them; and the same once seat 2 won the match.
+  // the give-up of both at round one's reveals (pp-specs PL016, PL018). In every order of the four records, after the
+  // others and before them; and the same once seat 2 won the match.
   for (const uint8_t endAfter : {0, 2}) {
     const ThreeSealed t = twoSealedRounds(endAfter);
     ASSERT_EQ(t.fresh().outcome(), endAfter ? std::optional(Outcome{Outcome::Kind::Won, {2}}) : std::nullopt);
@@ -908,7 +908,7 @@ TEST(Held, TwoSeatsRevealsOpeningTwoOfTheirCommitmentsEndTheMatchAsAGiveUpAtTheE
         if (!before)
           for (const auto& [from, b] : forged)
             m->receive(from, b);
-        EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::GaveUp, {0}})) << "order " << orders;
+        EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::GaveUp, {0, 1}})) << "order " << orders;
         EXPECT_EQ(m->length(), 2u) << "order " << orders;
         EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m)) << "order " << orders;
       }
