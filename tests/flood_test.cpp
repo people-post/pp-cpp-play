@@ -171,12 +171,14 @@ Digest commitmentFor(const MatchId& match, uint64_t exchange, Seat seat, const D
                                        std::span<const uint8_t>(secret), std::span(&choice, 1)});
 }
 
-TEST(Flood, SealedRoundsCostAStepTriedPerRevealWhateverTheOrder) {
+TEST(Flood, SealedRoundsCostAStepHashedPerRecordInAnyOrder) {
   // Eight seats in a sealed round. `flooding` seats each send as many commitments as they may, with a reveal opening
   // each; the rest one commitment and its reveal. Each reveal lists its own commitment and the first of each other
-  // seat, so every reveal lists seat 7's one commitment. Given reveals first, commitments first, or everything but
-  // seat 7's commitment and then that, a device forms one step per reveal and hashes no more: when the commitment
-  // thousands of reveals list comes last, it forms each of their steps once (pp-specs PL018).
+  // seat, so every reveal lists seat 7's one commitment. A device hashes a step of several for each reveal, the step it
+  // names, and for each commitment that becomes its seat's lowest once every seat has one: at most one per record,
+  // in any order. Given reveals first, commitments first, everything but seat 7's commitment and then that (each
+  // reveal's step formed once when it comes), or each seat's first commitment and then the rest by falling hash (each
+  // a new lowest), before the reveals or after them (pp-specs PL018, PL019).
   const auto rules = std::make_shared<SealedWide>();
   std::vector<PlayerId> people;
   for (int k = 0; k < 8; ++k)
@@ -245,7 +247,17 @@ TEST(Flood, SealedRoundsCostAStepTriedPerRevealWhateverTheOrder) {
     std::erase_if(listedLast, [&](const auto& r) { return r.second == made[7].front().first; });
     listedLast.insert(listedLast.end(), reveals.begin(), reveals.end());
     listedLast.emplace_back(people[7], made[7].front().first);
-    const std::array<std::pair<const char*, std::vector<std::pair<PlayerId, Bytes>>>, 3> orders{{
+    std::vector<std::pair<PlayerId, Bytes>> falling, rest;
+    for (Seat seat = 0; seat < 8; ++seat)
+      for (size_t j = 0; j < made[seat].size(); ++j)
+        (j == 0 ? falling : rest).emplace_back(people[seat], made[seat][j].first);
+    std::sort(rest.begin(), rest.end(),
+              [](const auto& x, const auto& y) { return moveHashOf(y.second) < moveHashOf(x.second); });
+    falling.insert(falling.end(), rest.begin(), rest.end());
+    std::vector<std::pair<PlayerId, Bytes>> fallingAfter = reveals;
+    fallingAfter.insert(fallingAfter.end(), falling.begin(), falling.end());
+    falling.insert(falling.end(), reveals.begin(), reveals.end());
+    const std::array<std::pair<const char*, std::vector<std::pair<PlayerId, Bytes>>>, 5> orders{{
         {"reveals first",
          [&] {
            auto o = reveals;
@@ -259,6 +271,8 @@ TEST(Flood, SealedRoundsCostAStepTriedPerRevealWhateverTheOrder) {
            return o;
          }()},
         {"the listed commitment last", listedLast},
+        {"falling hashes, reveals last", falling},
+        {"reveals, then falling hashes", fallingAfter},
     }};
     for (const auto& [name, order] : orders) {
       Match m = aDevice();
@@ -269,7 +283,7 @@ TEST(Flood, SealedRoundsCostAStepTriedPerRevealWhateverTheOrder) {
       const size_t records = commits.size() + reveals.size();
       std::fprintf(stderr, "%zu seats flooding, %s: %zu records, %llu steps of several tried\n", flooding, name,
                    records, static_cast<unsigned long long>(all));
-      EXPECT_LE(all, reveals.size() + 8) << "a step per reveal, and the lowest";
+      EXPECT_LE(all, records) << "a step hashed per record at most";
       if (flooding == 1) {
         EXPECT_EQ(MatchProbe::logAt(m, 1), step) << "the step the others revealed on is found";
         EXPECT_EQ(m.length(), 3u);

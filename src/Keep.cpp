@@ -18,7 +18,8 @@
 namespace pp::play {
 namespace {
 
-constexpr uint8_t kKeptVersion = 3;
+// 4 from 0.7.0: a match kept by 0.6.0, whose reveals carry no list, is not resumed (README § Versions).
+constexpr uint8_t kKeptVersion = 4;
 
 } // namespace
 

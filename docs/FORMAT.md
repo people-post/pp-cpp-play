@@ -87,10 +87,11 @@ and counts only for a start that names it.
 **A reveal's `step`** lists the moves of the step its `previous` names, so the step's hash is the hash of that list
 (below): a reveal whose list does not give its `previous`, has none or more than 8, or a list on any other move, is
 refused from its bytes alone, by the encoder and the decoder. After a step of one, the list is that move alone, whose
-hash is `previous`. A device forms the step a reveal names from exactly
-those moves, once it holds each of them, they fit after one step, and the reveal opens its own seat's commitment among
-them (pp-specs PL019): it never has to search for which commitments a reveal's step holds. The commitment is not changed: it still covers the secret and the sealed payload.
-A device on 0.6.0, which knows no list, refuses such a reveal as a record followed by bytes, and so misreads none.
+hash is `previous`. A device forms the step a reveal names from exactly those moves, once it holds each of them, they
+fit after one step, and the reveal opens its own seat's commitment among them (pp-specs PL019): it never has to search
+for which commitments a reveal's step holds. The commitment is not changed: it still covers the secret and the sealed
+payload. A device on 0.6.0, which knows no list, refuses such a reveal as a record followed by bytes, and so misreads
+none.
 
 **A step** is what an index of the log holds: one move of each seat the turn names, all with the same `index`,
 `previous` and `state` (pp-specs PL014). A move outside the turn (giving up, offering or accepting a draw) is a step
@@ -188,9 +189,10 @@ may be (pp-specs PL018 says why): `play::limit::kHeldPerSeat` and `kAheadOfLog` 
 major.
 
 **The steps a device forms** are bounded by the records it holds. A step of one is formed from each move that fits. A
-step of several is formed from each seat's lowest-hash move that fits, and from the moves each reveal at the next
-index lists (pp-specs PL018, PL019): at most one step for each reveal held, whatever a seat sends. Each is one step hash and
-one application of the rules. The device keeps them in a tree and settles
-a record along its path to the start ([KIT.md](KIT.md) § The log): seven seats of eight each sending 4094 moves as
-forks, 28,658 records, take a device about 0.6 s on a desktop; seven seats of eight each sending 2047 commitments and
-a reveal listing a step of each form a step per reveal (`tests/flood_test.cpp`).
+step of several is formed from each seat's lowest-hash move that fits, and from the moves each reveal at the next index
+lists (pp-specs PL018, PL019): a step for each reveal held, the one it names, and one each time a move becomes its
+seat's lowest, so at most one step hashed per record held, in any order and whatever a seat sends. A formed step is one
+application of the rules. The device keeps them in a tree and settles a record along its path to the start
+([KIT.md](KIT.md) § The log): seven seats of eight each sending 4094 moves as forks, 28,658 records, take a device about
+0.6 s on a desktop; seven seats of eight each sending 2047 commitments and a reveal listing a step of each hash at most
+a step per record, whichever order they come in (`tests/flood_test.cpp`).

@@ -329,25 +329,23 @@ private:
   std::vector<Node*> logNodes_;
   std::vector<std::pair<Node*, MoveHash>> toJudge_;
   std::map<std::pair<uint64_t, MoveHash>, Node*, std::greater<>> dirty_;
-  // The moves held by index and the step they name; the commitments held by index and value; the steps reveals name,
-  // by index; the reveals held by index, seat and the commitment each opens; the starts held by the acceptances they
-  // name.
+  // The moves held by index and the step they name.
   std::map<std::pair<uint64_t, MoveHash>, std::set<MoveHash>> naming_;
   std::map<uint64_t, std::set<MoveHash>> turnNaming_; // the steps the turn's moves held at an index name
-  std::map<std::pair<uint64_t, Digest>, std::set<MoveHash>> commitmentsAt_;
   // The steps reveals name, by index and hash: the moves each lists (one list for a hash), and the seats with the
   // commitment each of their reveals naming it opens; and the steps by the moves listed.
   std::map<std::pair<uint64_t, MoveHash>, std::vector<MoveHash>> stepLists_;
   std::map<std::pair<uint64_t, MoveHash>, std::set<std::pair<Seat, Digest>>> stepOpeners_;
   std::map<std::pair<uint64_t, MoveHash>, std::set<MoveHash>> listing_;
+  // The reveals held by index, seat and the commitment each opens.
   std::map<std::tuple<uint64_t, Seat, Digest>, std::set<MoveHash>> revealsOpening_;
   // The state hashes those reveals carry: they differ only in it and in the step they name (stopAtDouble).
   std::map<std::tuple<uint64_t, Seat, Digest>, std::set<StateHash>> revealStates_;
-  std::map<Digest, std::set<MoveHash>> startsNaming_;
-  std::map<Seat, size_t> movesOf_;    // the moves held of each seat
-  mutable uint64_t stepsApplied_ = 0; // each a call into the rules: the work of settling, for the tests
-  uint64_t stepsTried_ = 0;           // each a step of several moves hashed, formed or not: the same
-  std::vector<Sealed> sealed_;        // this device's sealed choices not finished with
+  std::map<Digest, std::set<MoveHash>> startsNaming_; // the starts held by the acceptances they name
+  std::map<Seat, size_t> movesOf_;                    // the moves held of each seat
+  mutable uint64_t stepsApplied_ = 0;                 // each a call into the rules: the work of settling, for the tests
+  uint64_t stepsTried_ = 0;                           // each a step of several moves hashed, formed or not: the same
+  std::vector<Sealed> sealed_;                        // this device's sealed choices not finished with
   std::vector<RevealedOn> revealedOn_;
   std::vector<Bytes> outbox_;
   bool barred_ = false;

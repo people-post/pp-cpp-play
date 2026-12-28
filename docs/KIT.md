@@ -384,7 +384,8 @@ it the match does not start. The kit needs no word from the product for this: a 
 its own commitment tells it. A match that needs no secret of the person's (all in the open, already started) goes on.
 
 **The kept bytes** are this device's own, not the format's: they never travel, and no other device reads them. They
-start with a version byte (`2`; the bytes of earlier releases, which held secrets, are refused), use the same binary
+start with a version byte (`4`; the bytes of earlier releases are refused: `1` held secrets, `2` kept no reveals, and
+`3`, kept by 0.6.0, is of a match whose reveals carry no list, which 0.7.0 does not continue), use the same binary
 profile as the records (FORMAT.md), and are refused whole when they do not decode, name another match, or exceed
 their limits: 64 sealed choices with 1 to 8 commit moves each, 64 move hashes of each kind, and an outbox of 64
 records. Decoding them is a decoder of stored bytes, so it has a fuzz target. A match never keeps more than that: it

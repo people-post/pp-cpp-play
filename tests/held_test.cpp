@@ -975,5 +975,27 @@ TEST(Held, ARevealListingMovesThatAreNotOneStepOfTheTurnFormsNothing) {
   }
 }
 
+TEST(Held, ABarredDeviceForgetsTheStepOnlyItsOwnUnsentRevealNamed) {
+  // Bob's device reveals, but the carrier never takes the reveal; Alice sends a second, lower commitment. The step of
+  // the first two commitments stands on that device only because its own reveal names it. Barred, the device drops
+  // its outbox, and with it that step: it holds what a device given the same records forms (pp-specs PL019).
+  testing::Fork f(std::make_shared<HighCardOnPoints>());
+  const uint8_t a = 3, b = 7;
+  ASSERT_TRUE(f.a1->commit(std::span(&a, 1)));
+  const size_t ca = f.take(*f.a1, testing::kAlice);
+  ASSERT_TRUE(f.b1->commit(std::span(&b, 1)));
+  const size_t cb = f.take(*f.b1, testing::kBob);
+  f.giveOne(*f.b1, ca);
+  ASSERT_TRUE(f.b1->reveal());
+  const MoveHash named =
+      stepHashOf(std::vector<MoveHash>{moveHashOf(f.sent[ca].second), moveHashOf(f.sent[cb].second)});
+  const Bytes second = aSecondCommitmentAndItsReveal(f.sent[ca].second, {named}, true).first;
+  f.b1->receive(testing::kAlice, second);
+  ASSERT_TRUE(MatchProbe::holdsStep(*f.b1, 1, named)) << "named by its own reveal";
+  f.b1->bar();
+  EXPECT_FALSE(MatchProbe::holdsStep(*f.b1, 1, named)) << "no reveal held names it now";
+  EXPECT_TRUE(MatchProbe::settlesAsFromZero(*f.b1));
+}
+
 } // namespace
 } // namespace pp::play
