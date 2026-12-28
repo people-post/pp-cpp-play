@@ -6,10 +6,12 @@
 
 #include "play/Match.h"
 
+#include <set>
+
 namespace pp::play {
 
 struct MatchProbe {
-  static void settleFromZero(Match& m) { m.settleFrom(0); }
+  static void settleFromZero(Match& m) { m.rebuild(); }
   static size_t sealedChoices(const Match& m) { return m.sealed_.size(); }
   static size_t revealedOn(const Match& m) {
     size_t n = 0;
@@ -19,6 +21,19 @@ struct MatchProbe {
   }
   static void forgetChoices(Match& m) { m.sealed_.clear(); }
   static MoveHash logAt(const Match& m, size_t index) { return m.log_.at(index).hash; }
+  // Whether an ending of end moves stopped the match (not a double).
+  static bool endedByEndMoves(const Match& m) { return m.stop_ && m.stopByEnding_ && m.outcome(); }
+  // The seats with a move on the log (as settled, past any stop) from `index` on.
+  static size_t seatsOnLogFrom(const Match& m, size_t index) {
+    std::set<Seat> seats;
+    for (size_t i = index; i < m.log_.size(); ++i)
+      for (const MoveHash& h : m.log_[i].moves)
+        seats.insert(m.moves_.at(i).at(h).move.seat);
+    return seats.size();
+  }
+  // The steps in the tree, and the steps applied (each a call into the rules) since the match was made.
+  static size_t steps(const Match& m) { return m.nodes_.size(); }
+  static uint64_t stepsApplied(const Match& m) { return m.stepsApplied_; }
 
   // Whether what the match holds now is what settling from index 0 gives (it is settled from index 0 after).
   static bool settlesAsFromZero(Match& m) {
@@ -27,9 +42,11 @@ struct MatchProbe {
     const auto outcome = m.outcome();
     const auto outOfStep = m.outOfStep();
     const auto drawOffer = m.drawOffer();
+    const auto log = m.log_.size();
+    const auto top = m.log_.empty() ? MoveHash{} : m.log_.back().hash;
     settleFromZero(m);
     return m.length() == length && m.state() == state && m.outcome() == outcome && m.outOfStep() == outOfStep &&
-           m.drawOffer() == drawOffer;
+           m.drawOffer() == drawOffer && m.log_.size() == log && (log == 0 || m.log_.back().hash == top);
   }
 };
 
