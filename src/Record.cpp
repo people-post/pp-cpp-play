@@ -41,6 +41,11 @@ bool validAction(uint8_t a) {
   return a >= static_cast<uint8_t>(Action::Play) && a <= static_cast<uint8_t>(Action::End);
 }
 
+/** Whether a move lists the moves of the step it names: a reveal after index 0 (docs/FORMAT.md § Move). */
+bool listsItsStep(const Move& move) {
+  return move.action == Action::Reveal && move.index > 0;
+}
+
 /** A move's payload as its action needs it (docs/FORMAT.md § Move). */
 bool validPayload(Action action, const Bytes& payload) {
   if (payload.size() > limit::kPayloadBytes) {
@@ -84,6 +89,10 @@ std::optional<std::string> outOfLimits(const Record& record) {
   const auto& move = std::get<Move>(record);
   if (!validPayload(move.action, move.payload))
     return "payload";
+  if (listsItsStep(move)
+          ? move.step.empty() || move.step.size() > limit::kMaxPlayers || stepHashOf(move.step) != move.previous
+          : !move.step.empty())
+    return "step";
   return std::nullopt;
 }
 
@@ -124,6 +133,11 @@ Roe<Bytes> encode(const Record& record) {
     ar & move.state.bytes;
     ar& static_cast<uint8_t>(move.action);
     ar & move.payload;
+    if (listsItsStep(move)) {
+      ar& static_cast<uint8_t>(move.step.size());
+      for (const MoveHash& h : move.step)
+        ar & h.bytes;
+    }
   }
   const std::string s = os.str();
   if (s.size() > limit::kRecordBytes) {
@@ -187,6 +201,15 @@ Roe<Record> decode(std::span<const uint8_t> bytes) {
         return fault(RecordFault::OutOfLimits, "move action " + std::to_string(action));
       }
       move.action = static_cast<Action>(action);
+      if (!ar.failed() && listsItsStep(move)) {
+        uint8_t n = 0;
+        ar & n;
+        for (uint8_t k = 0; k < n && !ar.failed() && k <= limit::kMaxPlayers; ++k) {
+          MoveHash h;
+          ar & h.bytes;
+          move.step.push_back(h);
+        }
+      }
       record = std::move(move);
       break;
     }

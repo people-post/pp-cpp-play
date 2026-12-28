@@ -6,8 +6,10 @@
 
 #include "play/Match.h"
 
+#include <map>
 #include <optional>
 #include <set>
+#include <vector>
 
 namespace pp::play {
 
@@ -22,6 +24,7 @@ struct MatchProbe {
   }
   static void forgetChoices(Match& m) { m.sealed_.clear(); }
   static MoveHash logAt(const Match& m, size_t index) { return m.log_.at(index).hash; }
+  static std::vector<MoveHash> logMovesAt(const Match& m, size_t index) { return m.log_.at(index).moves; }
   // The length of the log as settled, past any stop.
   static size_t settled(const Match& m) { return m.log_.size(); }
   // Whether an ending of end moves stopped the match (not a double).
@@ -56,13 +59,39 @@ struct MatchProbe {
       return std::nullopt;
     return m.stateHash(index + 1, it->second.after);
   }
-  // Whether two seats or more have several commitments their reveals open after the step `hash` at `index`.
-  static bool ambiguousAfter(const Match& m, uint64_t index, const MoveHash& hash) {
-    const auto it = m.nodes_.find({index, hash});
-    return it != m.nodes_.end() && it->second.ambiguous;
-  }
   // The steps of several moves hashed, formed or not.
   static uint64_t stepsTried(const Match& m) { return m.stepsTried_; }
+  // A step the tree holds, for a test that makes records on any of them: its index, hash and moves, the state hash a
+  // move above it carries, the exchange open after it, and whether the match has an outcome there.
+  struct Step {
+    uint64_t index = 0;
+    MoveHash hash;
+    std::vector<MoveHash> moves;
+    StateHash above;
+    std::optional<uint64_t> exchange; // the index of its step of commitments
+    std::map<Seat, Digest> commitments;
+    bool ended = false;
+  };
+  static Step stepOf(const Match& m, const Match::Node& n) {
+    Step s{n.index,      n.step.hash, n.step.hashes,        m.stateHash(n.index + 1, n.after),
+           std::nullopt, {},          bool(n.after.outcome)};
+    if (n.after.exchange) {
+      s.exchange = n.after.exchange->begun;
+      s.commitments = n.after.exchange->commitments;
+    }
+    return s;
+  }
+  static std::vector<Step> heldSteps(const Match& m) {
+    std::vector<Step> out;
+    for (const auto& [key, n] : m.nodes_)
+      out.push_back(stepOf(m, n));
+    return out;
+  }
+  static std::optional<Step> lastOnLog(const Match& m) {
+    if (m.logNodes_.empty() || !m.logNodes_.back()->parent)
+      return std::nullopt;
+    return stepOf(m, *m.logNodes_.back());
+  }
 
   // Whether what the match holds now is what settling from index 0 gives (it is settled from index 0 after).
   static bool settlesAsFromZero(Match& m) {

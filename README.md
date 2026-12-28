@@ -55,8 +55,10 @@ Tags are `vX.Y.Z` on `main` ([docs/RELEASE.md](docs/RELEASE.md)). Building, test
 **Every device of a match runs the same release.** Every device settles a match's log by the kit's rules, and a
 release that changes them can settle the same records differently from the one before: 0.7.0 (pp-specs PL018) picks
 another step than 0.6.0 where, in a match of two, a seat's own draw offer or give-up and the other seat's answer
-compete at one index. A product moves all its devices to a release together, or plays a match on the release it began
-with.
+compete at one index. And 0.7.0 changes the bytes: a reveal after index 0 lists the moves of the step it names
+([docs/FORMAT.md](docs/FORMAT.md) § Move), which 0.6.0 refuses. So a match is played by all its devices on one release
+of the kit: a match begun on 0.6.0 does not continue on 0.7.0. A product moves all its devices to a release together,
+and ends or abandons the matches begun on the one before.
 
 ## Releasing and contributing
 

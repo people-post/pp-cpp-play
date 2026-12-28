@@ -415,32 +415,16 @@ Match::Node* Match::nodeNamed(uint64_t index, const MoveHash& previous) {
 void Match::place(const MoveHash& hash, const Held& m) {
   if (Node* p = nodeNamed(m.move.index, m.move.previous))
     judge(*p, hash, m);
-  // A reveal opens a commitment of its seat: where that commitment is held and fits, it can be in a step of
-  // commitments; and the step the reveal names is formed if it was tried, whatever the reveal opens (pp-specs PL018).
-  if (m.move.action == Action::Reveal && m.move.index >= 2 && m.move.payload.size() >= limit::kSecretBytes) {
+  // A reveal names a step and lists its moves (docs/FORMAT.md § Move): the step is formed from them once each is held
+  // and fits after one step (pp-specs PL018).
+  if (m.move.action == Action::Reveal && !m.move.step.empty() && m.move.step.size() > 1) {
     const uint64_t c = m.move.index - 1;
-    const Digest opens = commitmentOf(id_, c, m.move.seat, digestFrom(m.move.payload),
-                                      std::span(m.move.payload).subspan(limit::kSecretBytes));
-    // Only the first reveal of a commitment opens it: the commitments held after are opened as they are judged.
-    const bool first = revealsOpening_.at({m.move.index, m.move.seat, opens}).size() == 1;
-    if (const auto held = commitmentsAt_.find({c, opens}); first && held != commitmentsAt_.end()) {
-      for (const MoveHash& h : held->second) {
-        const Move& commit = moves_.at(c).at(h).move;
-        Node* p = commit.seat == m.move.seat ? nodeNamed(c, commit.previous) : nullptr;
-        if (!p)
-          continue;
-        const auto by = p->commitsBy.find({commit.seat, opens});
-        if (by == p->commitsBy.end() || !by->second.contains(h))
-          continue;
-        openCommit(*p, commit.seat, h);
-        dirty(p);
-      }
-    }
-    if (const auto t = tried_.find({c, m.move.previous}); t != tried_.end()) {
-      Node* p = nodeNamed(c, moves_.at(c).at(t->second).move.previous);
-      if (p && !p->ambiguous && p->tuples.contains(m.move.previous)) {
-        formNamed(*p, m.move.previous);
-        dirty(p);
+    if (const auto first = moves_.find(c); first != moves_.end()) {
+      if (const auto held = first->second.find(m.move.step.front()); held != first->second.end()) {
+        if (Node* p = nodeNamed(c, held->second.move.previous)) {
+          formNamed(*p, m.move.previous);
+          dirty(p);
+        }
       }
     }
   }
@@ -467,7 +451,7 @@ void Match::judge(Node& p, const MoveHash& hash, const Held& m) {
     n = static_cast<uint8_t>(std::min(n + 1, 2));
   }
   // Each move outside the turn is a step of one, and so is a move of a turn that names one seat; a turn of several
-  // seats makes steps of one move of each (formLowest, openCommit).
+  // seats makes steps of one move of each (formLowest, formNamed).
   if (i == 0 || !ofTheTurn(mv.action)) {
     addChild(p, Candidate{{&m}, {hash}, hash});
     return;
@@ -477,12 +461,9 @@ void Match::judge(Node& p, const MoveHash& hash, const Held& m) {
     addChild(p, Candidate{{&m}, {hash}, hash});
     return;
   }
-  if (mv.action == Action::Commit && mv.payload.size() == limit::kSecretBytes) {
-    const Digest value = digestFrom(mv.payload);
-    p.commitsBy[{mv.seat, value}].insert(hash);
-    if (revealsOpening_.contains({i + 1, mv.seat, value}))
-      openCommit(p, mv.seat, hash);
-  }
+  if (const auto listed = listing_.find({i, hash}); listed != listing_.end())
+    for (const MoveHash& step : listed->second)
+      formNamed(p, step);
   formLowest(p);
 }
 
@@ -519,56 +500,41 @@ void Match::formLowest(Node& p) {
     removeChild(p, *old);
 }
 
-void Match::openCommit(Node& p, Seat seat, const MoveHash& hash) {
-  // A step of commitments is also formed where a reveal at the next index names it (pp-specs PL018). A reveal names
-  // the step by its hash and opens one commitment of its seat, so the step is found among the commitments the reveals
-  // open, one of each seat. An honest seat has one there; a seat with more has doubled (PL016). The steps are tried
-  // while at most one seat has more than one, each once, as its last commitment is opened: as many as that seat's.
-  // Once two seats or more have several, none is formed but the lowest, and their doubles stand.
-  if (!p.opened[seat].insert(hash).second)
-    return;
-  if (p.ambiguous)
-    return;
-  if (std::count_if(p.opened.begin(), p.opened.end(), [](const auto& o) { return o.second.size() > 1; }) > 1) {
-    p.ambiguous = true;
-    for (const MoveHash& s : p.named)
-      if (s != p.lowest && p.children.contains(s))
-        removeChild(p, s);
-    p.named.clear();
-    p.tuples.clear();
-    return;
-  }
-  std::vector<Seat> seats = turnAt(p.after).seats;
-  std::sort(seats.begin(), seats.end());
-  std::vector<std::vector<MoveHash>> steps{{}};
-  for (Seat s : seats) {
-    const auto it = p.opened.find(s);
-    if (it == p.opened.end() || it->second.empty())
-      return;
-    const std::set<MoveHash> pick = s == seat ? std::set<MoveHash>{hash} : it->second;
-    std::vector<std::vector<MoveHash>> next;
-    for (const std::vector<MoveHash>& step : steps) {
-      for (const MoveHash& h : pick) {
-        next.push_back(step);
-        next.back().push_back(h);
-      }
-    }
-    steps = std::move(next);
-  }
-  const uint64_t i = childIndex(p);
-  for (std::vector<MoveHash>& step : steps) {
-    ++stepsTried_;
-    const MoveHash h = stepHashOf(step);
-    tried_.emplace(std::pair{i, h}, step.front());
-    p.tuples.emplace(h, std::move(step));
-    if (namedByReveal_.contains({i + 1, h}))
-      formNamed(p, h);
-  }
-}
-
 void Match::formNamed(Node& p, const MoveHash& step) {
-  if (p.named.insert(step).second && !p.children.contains(step))
-    addChild(p, candidateOf(childIndex(p), p.tuples.at(step)));
+  // A step of several moves is also formed where a reveal at the next index names it (pp-specs PL018): from the moves
+  // the reveal lists, in seat order, once each is held, fits after `p`, and is of the seat the turn names there, and
+  // the reveal opens its own seat's commitment among them. One step for each hash reveals name, whatever the seats
+  // send; nothing to search.
+  if (p.named.contains(step))
+    return;
+  const uint64_t i = childIndex(p);
+  const auto list = stepLists_.find({i, step});
+  if (list == stepLists_.end())
+    return;
+  std::vector<Seat> seats = turnAt(p.after).seats;
+  if (seats.size() < 2 || list->second.size() != seats.size())
+    return;
+  std::sort(seats.begin(), seats.end());
+  for (size_t k = 0; k < seats.size(); ++k) {
+    const auto it = p.turnMoves.find(seats[k]);
+    if (it == p.turnMoves.end() || !it->second.contains(list->second[k]))
+      return;
+  }
+  const auto openers = stepOpeners_.find({i, step});
+  if (openers == stepOpeners_.end())
+    return;
+  bool opened = false;
+  for (size_t k = 0; k < seats.size() && !opened; ++k) {
+    const Move& listed = moves_.at(i).at(list->second[k]).move;
+    opened = listed.action == Action::Commit && listed.payload.size() == limit::kSecretBytes &&
+             openers->second.contains({seats[k], digestFrom(listed.payload)});
+  }
+  if (!opened)
+    return;
+  ++stepsTried_;
+  p.named.insert(step);
+  if (!p.children.contains(step))
+    addChild(p, candidateOf(i, list->second));
 }
 
 void Match::addChild(Node& p, Candidate step) {
@@ -697,7 +663,6 @@ void Match::rebuild() {
   log_.clear();
   toJudge_.clear();
   dirty_.clear();
-  tried_.clear();
   root_ = std::make_unique<Node>();
   if (const auto start = naming_.find({0, MoveHash{id_.bytes}}); start != naming_.end())
     for (const MoveHash& h : start->second)
@@ -880,15 +845,19 @@ const Match::Held& Match::hold(const MoveHash& hash, Held held) {
   if (ofTheTurn(mv.action))
     turnNaming_[mv.index].insert(mv.previous);
   ++movesOf_[mv.seat];
-  if (mv.action == Action::Commit && mv.payload.size() == limit::kSecretBytes)
-    commitmentsAt_[{mv.index, digestFrom(mv.payload)}].insert(hash);
   if (mv.action == Action::Reveal && mv.index > 0 && mv.payload.size() >= limit::kSecretBytes) {
-    namedByReveal_.emplace(mv.index, mv.previous);
     const std::tuple key{mv.index, mv.seat,
                          commitmentOf(id_, mv.index - 1, mv.seat, digestFrom(mv.payload),
                                       std::span(mv.payload).subspan(limit::kSecretBytes))};
     revealsOpening_[key].insert(hash);
     revealStates_[key].insert(mv.state);
+    if (mv.step.size() > 1)
+      stepOpeners_[{mv.index - 1, mv.previous}].emplace(mv.seat, std::get<2>(key));
+  }
+  if (mv.action == Action::Reveal && mv.step.size() > 1) {
+    stepLists_.emplace(std::pair{mv.index - 1, mv.previous}, mv.step);
+    for (const MoveHash& listed : mv.step)
+      listing_[{mv.index - 1, listed}].insert(mv.previous);
   }
   if (mv.index == 0 && mv.action == Action::Reveal)
     for (size_t at = 32; at + 32 <= mv.payload.size(); at += 32)
@@ -1054,6 +1023,8 @@ Roe<void> Match::make(Action action, Bytes payload) {
   move.state = stateHash(move.index, position_);
   move.action = action;
   move.payload = std::move(payload);
+  if (action == Action::Reveal && move.index > 0)
+    move.step = log_.at(move.index - 1).moves; // the step it names, its moves in seat order
   auto bytes = encode(move);
   if (!bytes) {
     return bytes.error();
@@ -1394,9 +1365,10 @@ void Match::bar() {
   if (!removed)
     return;
   naming_.clear();
-  commitmentsAt_.clear();
   turnNaming_.clear();
-  namedByReveal_.clear();
+  stepLists_.clear();
+  stepOpeners_.clear();
+  listing_.clear();
   revealsOpening_.clear();
   revealStates_.clear();
   startsNaming_.clear();

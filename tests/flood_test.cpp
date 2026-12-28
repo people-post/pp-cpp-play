@@ -171,12 +171,12 @@ Digest commitmentFor(const MatchId& match, uint64_t exchange, Seat seat, const D
                                        std::span<const uint8_t>(secret), std::span(&choice, 1)});
 }
 
-TEST(Flood, SealedRoundsCostAStepTriedPerCommitmentWhateverTheRevealsName) {
-  // Eight seats in a sealed round. `flooding` seats each send as many commitments as they may with a reveal opening
-  // each, the reveals naming steps that are not there; the rest one commitment and its reveal, naming the step of the
-  // first commitment of each seat. Given reveals first or commitments first, a device hashes about one step of several
-  // per commitment: with one seat flooding it finds that step among the flooding seat's commitments, and with more
-  // it forms none of theirs but the lowest (pp-specs PL018).
+TEST(Flood, SealedRoundsCostAStepTriedPerRevealWhateverTheOrder) {
+  // Eight seats in a sealed round. `flooding` seats each send as many commitments as they may, with a reveal opening
+  // each; the rest one commitment and its reveal. Each reveal lists its own commitment and the first of each other
+  // seat, so every reveal lists seat 7's one commitment. Given reveals first, commitments first, or everything but
+  // seat 7's commitment and then that, a device forms one step per reveal and hashes no more: when the commitment
+  // thousands of reveals list comes last, it forms each of their steps once (pp-specs PL018).
   const auto rules = std::make_shared<SealedWide>();
   std::vector<PlayerId> people;
   for (int k = 0; k < 8; ++k)
@@ -206,7 +206,7 @@ TEST(Flood, SealedRoundsCostAStepTriedPerCommitmentWhateverTheRevealsName) {
   const MoveHash start = MatchProbe::logAt(device, 0);
   const Bytes state{0, 0, 8};
   constexpr size_t n = limit::kPerPerson / 2 - 1;
-  for (const size_t flooding : {size_t{1}, size_t{7}}) {
+  for (const size_t flooding : {size_t{1}, size_t{2}, size_t{7}}) {
     // Each seat's commitments, its first with the choice its seat number, and the step of the first of each.
     std::vector<std::vector<std::pair<Bytes, Bytes>>> made(8); // per seat: commitment, its reveal's payload
     for (Seat seat = 0; seat < 8; ++seat) {
@@ -232,28 +232,44 @@ TEST(Flood, SealedRoundsCostAStepTriedPerCommitmentWhateverTheRevealsName) {
     for (Seat seat = 0; seat < 8; ++seat) {
       for (size_t j = 0; j < made[seat].size(); ++j) {
         commits.emplace_back(people[seat], made[seat][j].first);
-        MoveHash names = step;
-        if (j > 0) {
-          names = MoveHash{};
-          names.bytes[0] = static_cast<uint8_t>(j >> 8);
-          names.bytes[1] = static_cast<uint8_t>(j);
-        }
-        const Move reveal{device.id(), 2, names, seat, stateHashOf(2, state), Action::Reveal, made[seat][j].second};
+        // The step of this commitment and the others' first: the step the others revealed on, for the first.
+        std::vector<MoveHash> names = firsts;
+        names[seat] = moveHashOf(made[seat][j].first);
+        Move reveal{device.id(),         2, stepHashOf(names), seat, stateHashOf(2, state), Action::Reveal,
+                    made[seat][j].second};
+        reveal.step = std::move(names);
         reveals.emplace_back(people[seat], *encode(reveal));
       }
     }
-    for (const bool revealsFirst : {true, false}) {
+    std::vector<std::pair<PlayerId, Bytes>> listedLast = commits;
+    std::erase_if(listedLast, [&](const auto& r) { return r.second == made[7].front().first; });
+    listedLast.insert(listedLast.end(), reveals.begin(), reveals.end());
+    listedLast.emplace_back(people[7], made[7].front().first);
+    const std::array<std::pair<const char*, std::vector<std::pair<PlayerId, Bytes>>>, 3> orders{{
+        {"reveals first",
+         [&] {
+           auto o = reveals;
+           o.insert(o.end(), commits.begin(), commits.end());
+           return o;
+         }()},
+        {"commitments first",
+         [&] {
+           auto o = commits;
+           o.insert(o.end(), reveals.begin(), reveals.end());
+           return o;
+         }()},
+        {"the listed commitment last", listedLast},
+    }};
+    for (const auto& [name, order] : orders) {
       Match m = aDevice();
       const uint64_t tried = MatchProbe::stepsTried(m);
-      for (const auto& [from, b] : revealsFirst ? reveals : commits)
-        ASSERT_NE(m.receive(from, b), Receipt::Refused);
-      for (const auto& [from, b] : revealsFirst ? commits : reveals)
+      for (const auto& [from, b] : order)
         ASSERT_NE(m.receive(from, b), Receipt::Refused);
       const uint64_t all = MatchProbe::stepsTried(m) - tried;
       const size_t records = commits.size() + reveals.size();
-      std::fprintf(stderr, "%zu seats flooding, %s first: %zu records, %llu steps of several tried\n", flooding,
-                   revealsFirst ? "reveals" : "commitments", records, static_cast<unsigned long long>(all));
-      EXPECT_LE(all, 2 * records);
+      std::fprintf(stderr, "%zu seats flooding, %s: %zu records, %llu steps of several tried\n", flooding, name,
+                   records, static_cast<unsigned long long>(all));
+      EXPECT_LE(all, reveals.size() + 8) << "a step per reveal, and the lowest";
       if (flooding == 1) {
         EXPECT_EQ(MatchProbe::logAt(m, 1), step) << "the step the others revealed on is found";
         EXPECT_EQ(m.length(), 3u);

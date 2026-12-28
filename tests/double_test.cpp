@@ -516,7 +516,8 @@ TEST(Double, OnChanceADoublersChosenRollIsInTheStateItsGiveUpIsScoredOn) {
       f.take(*f.b2, kBob);
       Move alices = reveal;
       alices.seat = 0;
-      alices.previous = stepHashOf(std::vector<MoveHash>{moveHashOf(second), moveHashOf(f.sent[bobs].second)});
+      alices.step = {moveHashOf(second), moveHashOf(f.sent[bobs].second)};
+      alices.previous = stepHashOf(alices.step);
       alices.payload.assign(mine.begin(), mine.end());
       f.sent.emplace_back(kAlice, *encode(alices));
 

@@ -98,6 +98,9 @@ struct Move {
   StateHash state; // the state the move is made in
   Action action = Action::Play;
   Bytes payload;
+  // A reveal after index 0: the hashes of the moves of the step it names, in seat order, whose step hash is
+  // `previous` (docs/FORMAT.md § Move). Empty for every other move.
+  std::vector<MoveHash> step;
   bool operator==(const Move&) const = default;
 };
 

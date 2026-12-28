@@ -209,14 +209,10 @@ private:
     std::map<Seat, uint8_t> commitments;          // the commitments of each seat, counted up to two (PL016)
     std::map<Seat, std::set<MoveHash>> turnMoves; // each seat's moves of the turn
     std::optional<MoveHash> outOfStep;            // the lowest hash of those that fit but for their state hash
-    // The steps of several moves formed after it (pp-specs PL018): each seat's lowest hash, and the steps of
-    // commitments that reveals at the index above name, found among the commitments those reveals open.
-    std::optional<MoveHash> lowest;                                  // the step of each seat's lowest hash
-    std::map<std::pair<Seat, Digest>, std::set<MoveHash>> commitsBy; // the commitments, by seat and value
-    std::map<Seat, std::set<MoveHash>> opened;                       // ... a reveal of their seat opens
-    bool ambiguous = false;                                          // two seats or more with several opened
-    std::map<MoveHash, std::vector<MoveHash>> tuples;                // the steps of opened ones, by hash
-    std::set<MoveHash> named;                                        // ... formed: a reveal names each
+    // The steps of several moves formed after it (pp-specs PL018): each seat's lowest hash, and the steps reveals at
+    // the index above name, from the moves each reveal lists.
+    std::optional<MoveHash> lowest; // the step of each seat's lowest hash
+    std::set<MoveHash> named;       // the steps a reveal names, formed
     // What the log reads off its children (docs/KIT.md § The log):
     std::set<Rank> ranked[3]; // its children by Kind
     Node* best = nullptr;     // the child its settled branch goes on to
@@ -239,9 +235,8 @@ private:
   void judge(Node& p, const MoveHash& hash, const Held& m);
   // The step of each seat's lowest hash after `p`, once every seat of the turn has a move there.
   void formLowest(Node& p);
-  // A commitment held after `p` that a reveal of its seat opens: the steps it can make with the others' opened ones.
-  void openCommit(Node& p, Seat seat, const MoveHash& hash);
-  // A step of commitments after `p` that a reveal names, formed.
+  // A step after `p` that a reveal names, formed from the moves the reveal lists once each is held and fits there, and
+  // the reveal opens its own seat's commitment among them.
   void formNamed(Node& p, const MoveHash& step);
   Candidate candidateOf(uint64_t index, std::vector<MoveHash> hashes) const;
   void addChild(Node& p, Candidate step);
@@ -340,12 +335,14 @@ private:
   std::map<std::pair<uint64_t, MoveHash>, std::set<MoveHash>> naming_;
   std::map<uint64_t, std::set<MoveHash>> turnNaming_; // the steps the turn's moves held at an index name
   std::map<std::pair<uint64_t, Digest>, std::set<MoveHash>> commitmentsAt_;
-  std::set<std::pair<uint64_t, MoveHash>> namedByReveal_;
+  // The steps reveals name, by index and hash: the moves each lists (one list for a hash), and the seats with the
+  // commitment each of their reveals naming it opens; and the steps by the moves listed.
+  std::map<std::pair<uint64_t, MoveHash>, std::vector<MoveHash>> stepLists_;
+  std::map<std::pair<uint64_t, MoveHash>, std::set<std::pair<Seat, Digest>>> stepOpeners_;
+  std::map<std::pair<uint64_t, MoveHash>, std::set<MoveHash>> listing_;
   std::map<std::tuple<uint64_t, Seat, Digest>, std::set<MoveHash>> revealsOpening_;
   // The state hashes those reveals carry: they differ only in it and in the step they name (stopAtDouble).
   std::map<std::tuple<uint64_t, Seat, Digest>, std::set<StateHash>> revealStates_;
-  // The steps of commitments tried (Node::tuples), by index and hash: a commitment in each, to find where it was tried.
-  std::map<std::pair<uint64_t, MoveHash>, MoveHash> tried_;
   std::map<Digest, std::set<MoveHash>> startsNaming_;
   std::map<Seat, size_t> movesOf_;    // the moves held of each seat
   mutable uint64_t stepsApplied_ = 0; // each a call into the rules: the work of settling, for the tests

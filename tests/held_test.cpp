@@ -610,7 +610,8 @@ Digest commitmentFor(const MatchId& match, uint64_t exchange, Seat seat, const D
 // A second commitment of a seat for the step of commitments `commit` is in, and a reveal that opens it naming
 // `step`: what a seat that does not follow the kit can send after the others played on. `lower`: a second commitment
 // with a lower hash than `commit`, else a higher.
-std::pair<Bytes, Bytes> aSecondCommitmentAndItsReveal(const Bytes& commit, const MoveHash& step, bool lower) {
+std::pair<Bytes, Bytes> aSecondCommitmentAndItsReveal(const Bytes& commit, const std::vector<MoveHash>& step,
+                                                      bool lower) {
   const Move real = std::get<Move>(*decode(commit));
   const uint8_t choice = 9;
   for (uint8_t v = 1;; ++v) {
@@ -624,7 +625,8 @@ std::pair<Bytes, Bytes> aSecondCommitmentAndItsReveal(const Bytes& commit, const
       continue;
     Move reveal = real;
     reveal.index = real.index + 1;
-    reveal.previous = step;
+    reveal.step = step;
+    reveal.previous = stepHashOf(step);
     reveal.action = Action::Reveal;
     reveal.state = StateHash{};
     reveal.payload.assign(secret.begin(), secret.end());
@@ -678,7 +680,8 @@ TEST(Held, ARevealOpeningASeatsSecondCommitmentDoesNotTakeAwayTheStepItNames) {
   }
   f.give(*f.b2, 0);
   ASSERT_EQ(f.b2->outcome(), (Outcome{Outcome::Kind::Won, {1}}));
-  const auto [second, reveal] = aSecondCommitmentAndItsReveal(f.sent[first].second, MatchProbe::logAt(*f.b2, 1), true);
+  const auto [second, reveal] =
+      aSecondCommitmentAndItsReveal(f.sent[first].second, MatchProbe::logMovesAt(*f.b2, 1), true);
   std::vector<std::pair<PlayerId, Bytes>> honest;
   for (const auto& [from, b] : f.sent)
     if (!std::holds_alternative<Invitation>(*decode(b)))
@@ -706,11 +709,12 @@ TEST(Held, ARevealOpeningASeatsSecondCommitmentDoesNotTakeAwayTheStepItNames) {
   EXPECT_GT(orders, 200u);
 }
 
-TEST(Held, ARevealThatOpensNothingFormsTheStepItNamesWhenEverItComes) {
+TEST(Held, AStepIsFormedByARevealThatOpensItsSeatsCommitmentInItWhenEverItComes) {
   // A round of high card: Alice and Bob commit, Bob reveals. Alice sends a second commitment, higher than her first,
-  // a reveal that opens it naming no step held, a reveal that opens nothing naming the step of the second commitment
-  // and Bob's, and a give-up on that step. The step is formed by its hash however the records come (pp-specs PL018),
-  // and every order settles alike, as from index 0: in every order of Alice's four records, before Bob's and after.
+  // a reveal that opens it listing a step not held, one that opens nothing listing the step of the second commitment
+  // and Bob's, one that opens the second commitment listing that step, and a give-up on that step. Only the last
+  // reveal forms the step (pp-specs PL018), however the records come, and every order settles alike, as from index 0:
+  // in every order of Alice's five records, before Bob's and after.
   testing::Fork f(std::make_shared<HighCardOnPoints>());
   const uint8_t a = 3, b = 7;
   ASSERT_TRUE(f.a1->commit(std::span(&a, 1)));
@@ -721,12 +725,15 @@ TEST(Held, ARevealThatOpensNothingFormsTheStepItNamesWhenEverItComes) {
   f.giveOne(*f.a1, cb);
   ASSERT_TRUE(f.b1->reveal());
   f.take(*f.b1, kBob);
-  MoveHash nowhere{};
-  nowhere.bytes[0] = 0x77;
+  std::vector<MoveHash> nowhere(2);
+  nowhere[0].bytes[0] = 0x77;
+  nowhere[1].bytes[0] = 0x78;
   const auto [second, opens] = aSecondCommitmentAndItsReveal(f.sent[ca].second, nowhere, false);
   const MoveHash other = stepHashOf(std::vector<MoveHash>{moveHashOf(second), moveHashOf(f.sent[cb].second)});
-  Move names = std::get<Move>(*decode(opens));
-  names.previous = other;
+  Move opensIt = std::get<Move>(*decode(opens));
+  opensIt.step = {moveHashOf(second), moveHashOf(f.sent[cb].second)};
+  opensIt.previous = other;
+  Move names = opensIt;
   names.payload[5] ^= 0x55; // opens nothing
   Records alices{{kAlice, second}, {kAlice, opens}, {kAlice, *encode(names)}};
   {
@@ -734,11 +741,15 @@ TEST(Held, ARevealThatOpensNothingFormsTheStepItNamesWhenEverItComes) {
     f.give(*m, 0);
     for (const auto& [from, x] : alices)
       m->receive(from, x);
+    EXPECT_FALSE(MatchProbe::holdsStep(*m, 1, other)) << "no reveal that opens its seat's commitment in it";
+    alices.emplace_back(kAlice, *encode(opensIt));
+    m->receive(kAlice, alices.back().second);
     const auto state = MatchProbe::stateHashAbove(*m, 1, other);
     ASSERT_TRUE(state) << "the step the reveal names is formed";
-    Move giveUp = names;
+    Move giveUp = opensIt;
     giveUp.action = Action::GiveUp;
     giveUp.payload.clear();
+    giveUp.step.clear();
     giveUp.state = *state;
     alices.emplace_back(kAlice, *encode(giveUp));
   }
@@ -765,7 +776,7 @@ TEST(Held, ARevealThatOpensNothingFormsTheStepItNamesWhenEverItComes) {
       ++orders;
     }
   } while (std::next_permutation(alices.begin(), alices.end()));
-  EXPECT_EQ(orders, 48u);
+  EXPECT_EQ(orders, 240u);
 }
 
 // Three seats; each sealed round, every seat picks 0 to 9, and the round counts. With `rounds`, seat 2 wins after
@@ -869,7 +880,7 @@ TEST(Held, OneSeatsRevealsOpeningTwoOfItsCommitmentsLeaveTheMatchGoingOn) {
   Match m = t.fresh();
   ASSERT_EQ(m.length(), 5u);
   const MoveHash roundOne = MatchProbe::logAt(m, 1);
-  const auto [second, reveal] = aSecondCommitmentAndItsReveal(t.commits[0], roundOne, true);
+  const auto [second, reveal] = aSecondCommitmentAndItsReveal(t.commits[0], MatchProbe::logMovesAt(m, 1), true);
   m.receive(t.people[0], second);
   m.receive(t.people[0], reveal);
   EXPECT_FALSE(m.outcome());
@@ -878,16 +889,16 @@ TEST(Held, OneSeatsRevealsOpeningTwoOfItsCommitmentsLeaveTheMatchGoingOn) {
   EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
 }
 
-TEST(Held, TwoSeatsRevealsOpeningTwoOfTheirCommitmentsEndTheMatchAsAGiveUpAtTheExchange) {
+TEST(Held, TwoSeatsDoublingAfterEverySeatPlayedOnTakeNothingFromTheThird) {
   // Seats 0 and 1 each send a second commitment for round one, lower than their first, and a reveal naming round
-  // one's step that opens it. Two seats each with two commitments their reveals open: no step of them is formed by
-  // search but the lowest, so round one's step goes, with round two on it; the doubles stand, and the match ends as
-  // the give-up of both at round one's reveals (pp-specs PL016, PL018). In every order of the four records, after the
-  // others and before them; and the same once seat 2 won the match.
+  // one's step that opens it. Round one's step is formed from the moves the others' reveals list, so it stays, with
+  // round two on it; every seat played on above it, so both doubles are void (pp-specs PL016, PL018) and the match is
+  // as it was, won by seat 2 where it was won. In every order of the four records, after the others and before them.
   for (const uint8_t endAfter : {uint8_t{0}, uint8_t{2}}) {
     const ThreeSealed t = twoSealedRounds(endAfter);
     ASSERT_EQ(t.fresh().outcome(), endAfter ? std::optional(Outcome{Outcome::Kind::Won, {2}}) : std::nullopt);
-    const MoveHash roundOne = MatchProbe::logAt(t.fresh(), 1);
+    const Match played = t.fresh();
+    const std::vector<MoveHash> roundOne = MatchProbe::logMovesAt(played, 1);
     Records forged;
     for (size_t k = 0; k < 2; ++k) {
       const auto [second, reveal] = aSecondCommitmentAndItsReveal(t.commits[k], roundOne, true);
@@ -908,8 +919,9 @@ TEST(Held, TwoSeatsRevealsOpeningTwoOfTheirCommitmentsEndTheMatchAsAGiveUpAtTheE
         if (!before)
           for (const auto& [from, b] : forged)
             m->receive(from, b);
-        EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::GaveUp, {0, 1}})) << "order " << orders;
-        EXPECT_EQ(m->length(), 2u) << "order " << orders;
+        EXPECT_EQ(m->outcome(), played.outcome()) << "order " << orders;
+        EXPECT_EQ(m->length(), played.length()) << "order " << orders;
+        EXPECT_EQ(MatchProbe::logAt(*m, 1), MatchProbe::logAt(played, 1)) << "order " << orders;
         EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m)) << "order " << orders;
       }
       ++orders;

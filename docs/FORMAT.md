@@ -73,6 +73,7 @@ and counts only for a start that names it.
 | `state` | 32 bytes | the hash of the state it is made in (below) |
 | `action` | `u8` | `1` play, `2` commit, `3` reveal, `4` give up, `5` offer a draw, `6` accept a draw, `7` end |
 | `payload` | byte string | by action, below; up to 1024 bytes |
+| `step` | `u8` count, then 32 bytes each | a reveal after index 0 only: the hashes of the moves of the step it names, in seat order, 1 to 8 of them; no other move has this field |
 
 | Action | Payload |
 |--------|---------|
@@ -82,6 +83,14 @@ and counts only for a start that names it.
 | give up, offer a draw, accept a draw, end | empty: an end move names no seats (pp-specs PL014), so a seat's devices make one end move at an index after a given step |
 
 **A move's hash** is `SHA-256("pp-play-move-v1" ‖ move)`, over the move record as it travels.
+
+**A reveal's `step`** lists the moves of the step its `previous` names, so the step's hash is the hash of that list
+(below): a reveal whose list does not give its `previous`, has none or more than 8, or a list on any other move, is
+refused from its bytes alone, by the encoder and the decoder. After a step of one, the list is that move alone, whose
+hash is `previous`. A device forms the step a reveal names from exactly
+those moves, once it holds each of them, they fit after one step, and the reveal opens its own seat's commitment among
+them (pp-specs PL019): it never has to search for which commitments a reveal's step holds. The commitment is not changed: it still covers the secret and the sealed payload.
+A device on 0.6.0, which knows no list, refuses such a reveal as a record followed by bytes, and so misreads none.
 
 **A step** is what an index of the log holds: one move of each seat the turn names, all with the same `index`,
 `previous` and `state` (pp-specs PL014). A move outside the turn (giving up, offering or accepting a draw) is a step
@@ -155,6 +164,7 @@ is no bytes, so its hash is `SHA-256("pp-play-state-v1" ‖ u64 0)`. A move whos
 | `players` | 2 to 8; each id 1 to 128 bytes, all different |
 | `inviter`, `seat` | below the number of players (a move's and an acceptance's, against their match) |
 | a move's `payload` | 1024 bytes |
+| a move's `step` | on a reveal after index 0 only, which must have one: 1 to 8 hashes, whose step hash is its `previous` |
 | a reveal's sealed payload | 992 bytes |
 | `rules` | 1 or more |
 | a move's `index` | below 512: a match is at most 512 indices long (pp-specs PL017) |
@@ -178,11 +188,9 @@ may be (pp-specs PL018 says why): `play::limit::kHeldPerSeat` and `kAheadOfLog` 
 major.
 
 **The steps a device forms** are bounded by the records it holds. A step of one is formed from each move that fits. A
-step of several is formed from each seat's lowest-hash move that fits, and from the commitments the reveals at the
-next index name (pp-specs PL018), looked for only among the commitments a reveal of their own seat opens there. A seat
-holds more than one fitting commitment for such a step only by doubling (pp-specs PL016): while at most one seat has
-more than one, a device tries a step for each of its commitments; where two seats or more have, it forms none but the
-lowest there, and their doubles stand. So the steps tried are about twice the records held, whatever a seat sends.
-Each is one step hash, and a formed one is one application of the rules. The device keeps them in a tree and settles
+step of several is formed from each seat's lowest-hash move that fits, and from the moves each reveal at the next
+index lists (pp-specs PL018, PL019): at most one step for each reveal held, whatever a seat sends. Each is one step hash and
+one application of the rules. The device keeps them in a tree and settles
 a record along its path to the start ([KIT.md](KIT.md) § The log): seven seats of eight each sending 4094 moves as
-forks, 28,658 records, take a device about 0.6 s on a desktop (`tests/flood_test.cpp`).
+forks, 28,658 records, take a device about 0.6 s on a desktop; seven seats of eight each sending 2047 commitments and
+a reveal listing a step of each form a step per reveal (`tests/flood_test.cpp`).

@@ -63,15 +63,15 @@ seat: a match of two taking turns has one move per index, as before steps.
 
 A step is complete when it holds a fitting move of every seat its turn names. A step of one is formed from each move
 that fits; a seat with two fitting moves there makes two complete steps, one with each. A step of several is formed from
-each seat's lowest-hash move that fits, and from the commitments the reveals at the next index name (pp-specs PL018). A
-seat has more than one fitting commitment for such a step only by doubling (§ The log, known limit), so the device looks
-for a named step only among the commitments a reveal of their own seat opens there. While at most one seat has more than
-one of those, that is a step tried for each of its commitments, and every step a seat's reveals name is formed, whatever
-order the records came in: a reveal that opens a second commitment takes no step away. Where two seats or more have more
-than one, the device forms no named step there, only the lowest: those seats have doubled, and their doubles stand at
-that exchange (§ The log, a second commitment). So the steps a device tries stay near the records held, whatever a seat
-sends. A state whose turn is open and names more than one seat ends the match drawn there, as a start the rules refuse
-does: no game in this kit has such a turn. A move **fits** at an index when:
+each seat's lowest-hash move that fits, and from the moves a reveal at the next index lists (pp-specs PL018, PL019;
+FORMAT.md § Move): a reveal carries the hashes of the moves of the step it names, so the device forms that step from
+exactly those moves once it holds each of them, they fit after one step, and the reveal opens its own seat's commitment
+among them, whatever order the records came in, and never searches for them. A reveal that lists a step it does not
+stand on forms nothing; it is held and counted like any record. So every step the kit's reveals name is formed, and no
+record another seat sends takes it away; a seat with more than one commitment there has doubled (§ The log, a second
+commitment). The steps a device forms stay near the records held, one for each reveal at most, whatever a seat sends. A
+state whose turn is open and names more than one seat ends the match drawn there, as a start the rules refuse does: no
+game in this kit has such a turn. A move **fits** at an index when:
 
 - it names this match and this index, and its `previous` is the hash of the step picked at the index before (the
   match's id at index 0);

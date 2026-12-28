@@ -19,8 +19,7 @@
 // the old one (PL018: an ended step gives way only to a branch every seat played on). At the end, every device given
 // every record again until a pass brings nothing new, the devices agree, two fresh devices given the records in order
 // and in reverse agree with them, and each settles as from index 0. And the reveals sent not following the kit take
-// away no step of commitments a reveal of the kit names, unless two seats or more have several commitments their own
-// reveals open there (pp-specs PL018: then none of them is formed but the lowest).
+// away no step a reveal of the kit names (pp-specs PL018: a reveal lists the moves of the step it names).
 //
 // MATCH3_STATS=1 in the environment prints counts at exit; MATCH3_TRACE=1 traces every record.
 
@@ -421,7 +420,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
           lowest[seat] = moveHashOf(secondBytes);
           if (lowest[0] && lowest[1] && lowest[2]) {
             Move nothing = reveal;
-            nothing.previous = stepHashOf(std::vector<MoveHash>{*lowest[0], *lowest[1], *lowest[2]});
+            nothing.step = {*lowest[0], *lowest[1], *lowest[2]};
+            nothing.previous = stepHashOf(nothing.step);
             nothing.payload[3] ^= 0x5a; // opens nothing
             sent.push_back({from, *encode(nothing)});
             forged.insert(sent.size() - 1);
@@ -491,7 +491,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       fail(9);
   }
   // Without seat 1's reveals of its second commitments, which steps of commitments the kit's reveals name are held;
-  // with them, each still is, unless two seats or more have several commitments their own reveals open there.
+  // with them, each still is.
   if (!forged.empty()) {
     auto without = Match::open(invitation, kZero, rules, kOne, pp::play::testing::seedOf(kOne));
     if (!without)
@@ -509,20 +509,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       const Move& m = std::get<Move>(*record);
       if (m.action != Action::Reveal || m.index < 2)
         continue;
-      // The step it names, if held without them, and the lowest step under it they took away: the step under that
-      // must have two seats or more with several commitments their reveals open.
-      uint64_t index = m.index - 1;
-      MoveHash step = m.previous;
-      if (!MatchProbe::holdsStep(*without, index, step) || MatchProbe::holdsStep(*devices[0], index, step))
-        continue;
-      std::optional<MoveHash> under = MatchProbe::stepBefore(*without, index, step);
-      while (index > 1 && under && !MatchProbe::holdsStep(*devices[0], index - 1, *under)) {
-        --index;
-        step = *under;
-        under = MatchProbe::stepBefore(*without, index, step);
-      }
-      if (!under || !MatchProbe::ambiguousAfter(*devices[0], index - 1, *under))
-        fail(10); // a reveal not following the kit took away a step of commitments the kit revealed on
+      if (MatchProbe::holdsStep(*without, m.index - 1, m.previous) &&
+          !MatchProbe::holdsStep(*devices[0], m.index - 1, m.previous))
+        fail(10); // a reveal not following the kit took away a step the kit revealed on
     }
   }
   return 0;

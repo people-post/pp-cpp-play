@@ -225,5 +225,104 @@ TEST(Record, ValuesOutsideTheLimitsAreNeitherEncodedNorDecoded) {
   EXPECT_EQ(faultOf(invBytes), static_cast<int32_t>(RecordFault::OutOfLimits));
 }
 
+TEST(Record, ARevealsBytesWithItsListAndItsHash) {
+  // A reveal at index 2 naming the step of two moves (hashes all 1s and all 2s): after the payload, the count 2 and
+  // the two hashes, in seat order.
+  MoveHash a, b;
+  a.bytes.fill(1);
+  b.bytes.fill(2);
+  Move reveal;
+  reveal.match.bytes = digestFromHex(kMatchIdHex);
+  reveal.index = 2;
+  reveal.step = {a, b};
+  reveal.previous = stepHashOf(reveal.step);
+  reveal.seat = 1;
+  reveal.state.bytes.fill(0x22);
+  reveal.action = Action::Reveal;
+  const Digest secret = counting();
+  reveal.payload.assign(secret.begin(), secret.end());
+  reveal.payload.push_back(5);
+  const std::string head = std::string("0103") + kMatchIdHex + "0000000000000002" +
+                           "c10bd9a705cf2e2b828f666dbe1ad63f8e54bf66b8d15e2d4ee69e3fb0507660" + "01" +
+                           std::string(64, '2') + "03" + "0000000000000021" +
+                           "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" + "05";
+  std::string ones, twos;
+  for (int k = 0; k < 32; ++k) {
+    ones += "01";
+    twos += "02";
+  }
+  const auto bytes = encode(reveal);
+  ASSERT_TRUE(bytes);
+  EXPECT_EQ(*bytes, fromHex(head + "02" + ones + twos));
+  EXPECT_EQ(moveHashOf(*bytes).bytes,
+            digestFromHex("f6f821e20d28b8ae091ad9779edea44c4b59dec4b2a17de59035d0fd562b3d95"));
+
+  // The same bytes with no list, a list of none, of nine, or out of order are refused; so is a list on a move at
+  // index 0 or on another action, as bytes after the record.
+  EXPECT_EQ(faultOf(fromHex(head)), static_cast<int32_t>(RecordFault::Malformed));
+  EXPECT_EQ(faultOf(fromHex(head + "00")), static_cast<int32_t>(RecordFault::OutOfLimits));
+  std::string nine = head + "09";
+  for (int k = 0; k < 9; ++k)
+    nine += ones;
+  EXPECT_EQ(faultOf(fromHex(nine)), static_cast<int32_t>(RecordFault::OutOfLimits));
+  EXPECT_EQ(faultOf(fromHex(head + "02" + twos + ones)), static_cast<int32_t>(RecordFault::OutOfLimits));
+  Bytes atZero = *bytes;
+  atZero[2 + 32 + 7] = 0; // the index's last byte
+  EXPECT_EQ(faultOf(atZero), static_cast<int32_t>(RecordFault::Malformed));
+  Bytes played = *bytes;
+  played[2 + 32 + 8 + 32 + 1 + 32] = static_cast<uint8_t>(Action::Play);
+  EXPECT_EQ(faultOf(played), static_cast<int32_t>(RecordFault::Malformed));
+}
+
+TEST(Record, ARevealListsTheMovesOfTheStepItNames) {
+  // A reveal after index 0 lists the hashes of the moves of the step it names, in seat order; their step hash is its
+  // `previous`. A list that is not, too long, missing, or on another move is refused, by the encoder and the decoder.
+  Move reveal;
+  reveal.match.bytes = digestFromHex(kMatchIdHex);
+  reveal.index = 2;
+  reveal.action = Action::Reveal;
+  reveal.payload.assign(33, 7);
+  reveal.step.resize(3);
+  for (uint8_t k = 0; k < 3; ++k)
+    reveal.step[k].bytes[0] = k;
+  reveal.previous = stepHashOf(reveal.step);
+  const auto bytes = encode(reveal);
+  ASSERT_TRUE(bytes);
+  const auto back = decode(*bytes);
+  ASSERT_TRUE(back);
+  EXPECT_EQ(std::get<Move>(*back), reveal);
+  // The list goes last: a count, then the hashes.
+  EXPECT_EQ(bytes->size(), 2 + 32 + 8 + 32 + 1 + 32 + 1 + 8 + 33 + 1 + 3 * 32);
+  EXPECT_EQ((*bytes)[bytes->size() - 97], 3);
+
+  Move wrong = reveal;
+  wrong.previous.bytes[0] ^= 1; // not the list's step
+  EXPECT_FALSE(encode(wrong));
+  Bytes changed = *bytes;
+  changed.back() ^= 1; // the last hash listed
+  EXPECT_EQ(faultOf(changed), static_cast<int32_t>(RecordFault::OutOfLimits));
+  wrong = reveal;
+  wrong.step.clear();
+  EXPECT_FALSE(encode(wrong));
+  wrong.step.assign(limit::kMaxPlayers + 1, MoveHash{});
+  wrong.previous = stepHashOf(wrong.step);
+  EXPECT_FALSE(encode(wrong));
+  // One move listed: a step of one, whose hash is the move's own.
+  Move ofOne = reveal;
+  ofOne.step = {reveal.step[1]};
+  ofOne.previous = reveal.step[1];
+  EXPECT_TRUE(encode(ofOne));
+  // At index 0, and on any other action, there is no list.
+  Move start = reveal;
+  start.index = 0;
+  EXPECT_FALSE(encode(start));
+  start.step.clear();
+  EXPECT_TRUE(encode(start));
+  Move commit = reveal;
+  commit.action = Action::Commit;
+  commit.payload.assign(32, 1);
+  EXPECT_FALSE(encode(commit));
+}
+
 } // namespace
 } // namespace pp::play
