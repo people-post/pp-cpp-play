@@ -33,6 +33,8 @@ struct MatchProbe {
         seats.insert(m.moves_.at(i).at(h).move.seat);
     return seats.size();
   }
+  // What a seat has taken outside the turn, counted along the steps the match settled on.
+  static uint64_t asideOf(const Match& m, Seat seat) { return m.position_.asideOf(seat); }
   // The steps in the tree, and the steps applied (each a call into the rules) since the match was made.
   static size_t steps(const Match& m) { return m.nodes_.size(); }
   static uint64_t stepsApplied(const Match& m) { return m.stepsApplied_; }
