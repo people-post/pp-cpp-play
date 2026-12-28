@@ -175,10 +175,10 @@ TEST(Flood, SealedRoundsCostAStepHashedPerRecordInAnyOrder) {
   // Eight seats in a sealed round. `flooding` seats each send as many commitments as they may, with a reveal opening
   // each; the rest one commitment and its reveal. Each reveal lists its own commitment and the first of each other
   // seat, so every reveal lists seat 7's one commitment. A device hashes a step of several for each reveal, the step it
-  // names, and for each commitment that becomes its seat's lowest once every seat has one: at most one per record,
-  // in any order. Given reveals first, commitments first, everything but seat 7's commitment and then that (each
-  // reveal's step formed once when it comes), or each seat's first commitment and then the rest by falling hash (each
-  // a new lowest), before the reveals or after them (pp-specs PL018, PL019).
+  // names, and the lowest-hash step for each commitment held once every seat has one: at most one per record, in any
+  // order. Given reveals first, commitments first, everything but seat 7's commitment and then that (each reveal's
+  // step formed once when it comes), or each seat's first commitment and then the rest by falling hash (the most
+  // hashed), before the reveals or after them (pp-specs PL018, PL019).
   const auto rules = std::make_shared<SealedWide>();
   std::vector<PlayerId> people;
   for (int k = 0; k < 8; ++k)

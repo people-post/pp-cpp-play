@@ -190,9 +190,9 @@ major.
 
 **The steps a device forms** are bounded by the records it holds. A step of one is formed from each move that fits. A
 step of several is formed from each seat's lowest-hash move that fits, and from the moves each reveal at the next index
-lists (pp-specs PL018, PL019): a step for each reveal held, the one it names, and one each time a move becomes its
-seat's lowest, so at most one step hashed per record held, in any order and whatever a seat sends. A formed step is one
-application of the rules. The device keeps them in a tree and settles a record along its path to the start
-([KIT.md](KIT.md) § The log): seven seats of eight each sending 4094 moves as forks, 28,658 records, take a device about
-0.6 s on a desktop; seven seats of eight each sending 2047 commitments and a reveal listing a step of each hash at most
-a step per record, whichever order they come in (`tests/flood_test.cpp`).
+lists (pp-specs PL018, PL019): a step for each reveal held, the one it names, and the lowest-hash step for each move of
+the turn held once every seat has one, so at most one step hashed per record held, in any order and whatever a seat
+sends. A formed step is one application of the rules. The device keeps them in a tree and settles a record along its
+path to the start ([KIT.md](KIT.md) § The log): seven seats of eight each sending 4094 moves as forks, 28,658 records,
+take a device about 0.6 s on a desktop; seven seats of eight each sending 2047 commitments and a reveal listing a step
+of each hash at most a step per record, whichever order they come in (`tests/flood_test.cpp`).
