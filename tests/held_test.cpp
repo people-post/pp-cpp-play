@@ -884,7 +884,7 @@ TEST(Held, TwoSeatsRevealsOpeningTwoOfTheirCommitmentsEndTheMatchAsAGiveUpAtTheE
   // search but the lowest, so round one's step goes, with round two on it; the doubles stand, and the match ends as
   // the give-up of both at round one's reveals (pp-specs PL016, PL018). In every order of the four records, after the
   // others and before them; and the same once seat 2 won the match.
-  for (const uint8_t endAfter : {0, 2}) {
+  for (const uint8_t endAfter : {uint8_t{0}, uint8_t{2}}) {
     const ThreeSealed t = twoSealedRounds(endAfter);
     ASSERT_EQ(t.fresh().outcome(), endAfter ? std::optional(Outcome{Outcome::Kind::Won, {2}}) : std::nullopt);
     const MoveHash roundOne = MatchProbe::logAt(t.fresh(), 1);
