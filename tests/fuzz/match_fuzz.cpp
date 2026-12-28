@@ -29,10 +29,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <utility>
 #include <vector>
 
@@ -199,25 +197,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     deliver();
   }
 
-  // Each settled from the index a record changed; settling from index 0 gives the same.
+  // Each settled record by record on its kept tree of steps; settling from nothing gives the same.
   for (auto& d : devices)
     if (!MatchProbe::settlesAsFromZero(*d))
       std::abort();
-  // A seat with more than kHeldPerSeat different moves at one index is past what a match holds: which it holds
-  // depends on the order they came in, and devices may settle differently from there (docs/FORMAT.md § Limits). A
-  // person acting on two devices out of touch with each other can get there across forks; the devices need not agree.
-  std::map<std::pair<uint64_t, Seat>, std::set<MoveHash>> made;
-  for (const Sent& s : sent) {
-    const auto record = decode(s.record);
-    if (record && std::holds_alternative<Move>(*record)) {
-      const Move& m = std::get<Move>(*record);
-      made[{m.index, m.seat}].insert(moveHashOf(s.record));
-    }
-  }
-  for (const auto& [at, hashes] : made)
-    if (hashes.size() > limit::kHeldPerSeat)
-      return 0;
-
+  // Every device holds every record (pp-specs PL018), so the devices agree whatever each seat sent.
   for (size_t d = 1; d < kDevices; ++d)
     if (!same(*devices[0], *devices[d]))
       std::abort();
@@ -225,8 +209,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     auto fresh = Match::open(invitation, kAlice, rules, kBob, seedOf(kBob));
     if (!fresh)
       std::abort();
-    // Passes over every record until one brings nothing new, as exchange() does (in reverse, a log past kAheadOfLog
-    // is held only after a pass).
+    // Passes over every record until one brings nothing new, as exchange() does.
     for (bool more = true; more;) {
       more = false;
       for (size_t k = 0; k < sent.size(); ++k) {

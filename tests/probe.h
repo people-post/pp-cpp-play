@@ -21,6 +21,8 @@ struct MatchProbe {
   }
   static void forgetChoices(Match& m) { m.sealed_.clear(); }
   static MoveHash logAt(const Match& m, size_t index) { return m.log_.at(index).hash; }
+  // The length of the log as settled, past any stop.
+  static size_t settled(const Match& m) { return m.log_.size(); }
   // Whether an ending of end moves stopped the match (not a double).
   static bool endedByEndMoves(const Match& m) { return m.stop_ && m.stopByEnding_ && m.outcome(); }
   // The seats with a move on the log (as settled, past any stop) from `index` on.
