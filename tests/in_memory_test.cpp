@@ -130,11 +130,11 @@ TEST(InMemory, AnExchangeEndsWhenTheTableKeepsRecordsTheMatchRefuses) {
   }
   const Match& done = testing::matchOf(played, 0);
   ASSERT_TRUE(done.outcome());
-  ASSERT_GT(done.length(), limit::kAheadOfLog + 2);
+  ASSERT_GT(done.length(), 66u);
 
-  // The table keeps the invitation, then the rest last first, so most moves come back too far ahead at first, and
-  // with them records the match refuses every time: bytes that are no record, a move from someone not its seat's
-  // person, and one seat's moves at one index past the cap.
+  // The table keeps the invitation, then the rest last first, so most moves come back before the moves they follow,
+  // and with them records that never count: bytes that are no record, a move from someone not its seat's person, and
+  // moves at one index of the seat not to move there.
   InMemoryTable table;
   (void)table.carrierFor(kAlice)->send(done.id(), played.sent.front().second);
   for (auto it = played.sent.rbegin(); it + 1 != played.sent.rend(); ++it)
@@ -144,7 +144,7 @@ TEST(InMemory, AnExchangeEndsWhenTheTableKeepsRecordsTheMatchRefuses) {
   (void)table.carrierFor(last.seat == 0 ? kBob : kAlice)->send(done.id(), played.sent.back().second);
   const Move third = std::get<Move>(*decode(played.sent[4].second)); // a move at index 2
   const Seat idle = static_cast<Seat>(1 - third.seat);               // the seat not to move there
-  for (uint8_t n = 0; n <= limit::kHeldPerSeat; ++n) {
+  for (uint8_t n = 0; n < 5; ++n) {
     Move extra = third;
     extra.seat = idle;
     extra.payload = {static_cast<uint8_t>(10 + n)};

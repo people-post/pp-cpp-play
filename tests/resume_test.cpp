@@ -535,10 +535,12 @@ TEST(Resume, KeptBytesThatAreNotThisMatchsAreRefusedWhole) {
   longer.push_back(0);
   other[1] ^= 1; // the match id
   older[0] = 1;  // the version before secrets were derived
-  newer[0] = 4;
+  newer[0] = 5;
   Bytes beforeSteps(kept.begin(), kept.end() - 8); // version 2 had no reveals kept
   beforeSteps[0] = 2;
-  for (const Bytes* b : {&cut, &longer, &other, &older, &newer, &beforeSteps})
+  Bytes beforeLists = kept; // version 3, kept by 0.6.0: a match whose reveals list nothing does not go on
+  beforeLists[0] = 3;
+  for (const Bytes* b : {&cut, &longer, &other, &older, &newer, &beforeSteps, &beforeLists})
     EXPECT_FALSE(Match::resume(t.invitation, *b, t.rules, kAlice, testing::seedOf(kAlice)));
   EXPECT_FALSE(Match::resume(t.invitation, Bytes{}, t.rules, kAlice, testing::seedOf(kAlice)));
 }

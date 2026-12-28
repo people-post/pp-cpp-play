@@ -153,8 +153,10 @@ TEST(Requirements, C2_ADeviceThatNeverGetsItsPersonsRecordsDoublesThem) {
   }
 }
 
-TEST(Requirements, C3_ARecordRefusedForNowAndNeverGivenAgainLeavesADeviceBehind) {
-  // 70 moves; Bob's second device comes later and is given them newest first: the far ones are refused for now.
+TEST(Requirements, C3_NothingIsRefusedForNowSoOnePassCatchesUp) {
+  // 70 moves; Bob's second device comes later and is given them newest first, once. A device holds every record
+  // whatever the log (pp-specs PL018), so C3's case, a record refused for now and never given again, does not arise in
+  // this kit: one pass catches up.
   for (const bool again : {false, true}) {
     Counting2 c;
     c.count(70);
@@ -162,10 +164,7 @@ TEST(Requirements, C3_ARecordRefusedForNowAndNeverGivenAgainLeavesADeviceBehind)
     late.reversed = true;
     late.once = !again;
     const Match m = c.later(late);
-    if (again)
-      EXPECT_EQ(m.length(), c.alice->length());
-    else
-      EXPECT_LT(m.length(), c.alice->length()) << "it stays behind for good";
+    EXPECT_EQ(m.length(), c.alice->length()) << (again ? "given again" : "given once");
   }
 }
 

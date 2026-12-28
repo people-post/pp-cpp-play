@@ -200,14 +200,14 @@ TEST(Double, ADoubleAfterAnHonestRoundStandsUntilEverySeatPlaysOnAndGetsNoMoreTh
   }
 }
 
-TEST(Double, TwoSeatsDoublingAtOneIndexEndTheMatchNamingTheLowerSeat) {
+TEST(Double, TwoSeatsDoublingAtOneIndexEndTheMatchNamingBoth) {
   Fork f(std::make_shared<HighCard>());
   const auto [a, b] = commitAndBobReveals(f);
   f.sent.emplace_back(kBob, forged(f.sent[b].second, 4));
   f.sent.emplace_back(kAlice, forged(f.sent[a].second, 5));
   for (Match* m : f.all()) {
     f.give(*m, 0);
-    EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::GaveUp, {0}}));
+    EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::GaveUp, {0, 1}}));
   }
 }
 
@@ -347,7 +347,7 @@ public:
 TEST(Double, ASecondSeatThatDoublesIsNotScoredOnItsChangedChoice) {
   // Three seats seal at once; Bob and Carol reveal, Alice holds back and commits again. Carol, having seen how it came
   // out, seals a changed choice on a second device that never heard her first, and reveals it on that step. Both
-  // doubled: Alice, the lower seat, is named, and neither double's moves are handed over, whichever step the log took.
+  // doubled: both are named, and the rules are not asked, whichever step the log took.
   const PlayerId carol{"carol"};
   auto rules = std::make_shared<SealAll>();
   const std::vector<PlayerId> people{kAlice, kBob, carol};
@@ -412,7 +412,7 @@ TEST(Double, ASecondSeatThatDoublesIsNotScoredOnItsChangedChoice) {
     sent.emplace_back(kAlice, forged(sent[alices].second, v));
     for (Match* m : {&seat[0], &seat[1], &seat[2], &second}) {
       give(*m, sent.size());
-      EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::Drawn, {1}})) << "only Bob's reveal handed, nonce " << int(v);
+      EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::GaveUp, {0, 2}})) << "nonce " << int(v);
     }
   }
   EXPECT_EQ(changedReveals, 16) << "Carol's changed choice revealed every time";
@@ -516,7 +516,8 @@ TEST(Double, OnChanceADoublersChosenRollIsInTheStateItsGiveUpIsScoredOn) {
       f.take(*f.b2, kBob);
       Move alices = reveal;
       alices.seat = 0;
-      alices.previous = stepHashOf(std::vector<MoveHash>{moveHashOf(second), moveHashOf(f.sent[bobs].second)});
+      alices.step = {moveHashOf(second), moveHashOf(f.sent[bobs].second)};
+      alices.previous = stepHashOf(alices.step);
       alices.payload.assign(mine.begin(), mine.end());
       f.sent.emplace_back(kAlice, *encode(alices));
 

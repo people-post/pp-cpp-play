@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -21,8 +22,9 @@ namespace {
 using testing::Counting;
 using testing::seedOf;
 
-// Rounds in which every seat moves at once, one step each; the round given in the options (if any) is the third seat's
-// alone. State: players, round, the seats moved this round (bits), the solo round.
+// Rounds in which every seat moves at once, sealed: a step of commitments and one of reveals each (an open turn names
+// one seat, pp-specs PL018); the round given in the options (if any) is the third seat's alone, open. State: players,
+// round, the seats moved this round (bits), the solo round.
 class Rounds : public Rules {
 public:
   static constexpr uint8_t kLast = 30;
@@ -37,7 +39,7 @@ public:
       return {};
     if (s[1] == s[3])
       return Turn{TurnKind::Open, {2}};
-    Turn t{TurnKind::Open, {}};
+    Turn t{TurnKind::Sealed, {}};
     for (Seat k = 0; k < s[0]; ++k)
       t.seats.push_back(k);
     return t;
@@ -122,15 +124,24 @@ struct Seats {
     for (size_t i = from; i < sent.size(); ++i)
       m.receive(sent[i].first, sent[i].second);
   }
-  // Every record to every device.
+  // Every record to every device; the last record sent when the log had each length.
+  std::map<size_t, size_t> upTo;
   void deliver() {
     for (Match& m : seat)
       give(m, 0);
+    upTo[seat[0].length()] = sent.size() - 1;
   }
-  // The seats in `who` play a round (0 each), and everyone is given it.
+  // The seats in `who` commit to a round (0 each), and everyone is given it; when every seat has, they reveal.
   void round(const std::vector<size_t>& who) {
     for (size_t k : who) {
-      EXPECT_TRUE(seat[k].play(std::vector<uint8_t>{0})) << "seat " << k << " at " << seat[k].length();
+      EXPECT_TRUE(seat[k].commit(std::vector<uint8_t>{0})) << "seat " << k << " at " << seat[k].length();
+      take(k);
+    }
+    deliver();
+    if (who.size() != seat.size())
+      return;
+    for (size_t k : who) {
+      EXPECT_TRUE(seat[k].reveal()) << "seat " << k << " at " << seat[k].length();
       take(k);
     }
     deliver();
@@ -142,10 +153,10 @@ struct Seats {
     for (size_t i = 0; i < count; ++i)
       round(all);
   }
-  // Seat k ends from a fresh device of its person given the first `steps` steps (the records up to `upTo` in `sent`).
-  void endAt(size_t k, size_t upTo) {
+  // Seat k ends from a fresh device of its person given the records up to `last` in `sent`.
+  void endAt(size_t k, size_t last) {
     Match d = fresh(k);
-    for (size_t i = 0; i <= upTo; ++i)
+    for (size_t i = 0; i <= last; ++i)
       d.receive(sent[i].first, sent[i].second);
     ASSERT_TRUE(d.end()) << "seat " << k;
     take(d, k);
@@ -170,13 +181,13 @@ TEST(Ending, OneSeatAloneEndsNothing) {
   s.deliver();
   for (Match& m : s.seat) {
     EXPECT_FALSE(m.outcome());
-    EXPECT_EQ(m.length(), 3u);
+    EXPECT_EQ(m.length(), 5u);
   }
   EXPECT_FALSE(s.seat[0].end()) << "one end move per seat at an index";
 }
 
 TEST(Ending, TwoSeatsEndWhileTheThirdIsMissingAndItsLateMoveCounts) {
-  // Three rounds by all; at the fourth, Alice and Bob play and end, Carol has not moved.
+  // Three rounds by all; at the fourth, Alice and Bob commit and end, Carol has not committed.
   Seats s(3);
   s.rounds(3);
   s.round({0, 1});
@@ -189,32 +200,32 @@ TEST(Ending, TwoSeatsEndWhileTheThirdIsMissingAndItsLateMoveCounts) {
   s.deliver();
   for (Match& m : s.seat) {
     EXPECT_EQ(m.outcome(), ended({2})) << "the seat with no move held for the step";
-    EXPECT_EQ(m.length(), 4u) << "the start and three rounds: the log stops before the open step";
+    EXPECT_EQ(m.length(), 7u) << "the start and three rounds: the log stops before the open step";
     EXPECT_EQ(m.due(), Due::Nothing);
   }
-  EXPECT_FALSE(s.seat[2].play(std::vector<uint8_t>{0})) << "Carol's device holds the ending: nothing fits";
+  EXPECT_FALSE(s.seat[2].commit(std::vector<uint8_t>{0})) << "Carol's device holds the ending: nothing fits";
 
-  // Carol's move from a device that has not seen the ending arrives late: it completes the step, which counts.
+  // Carol's commitment from a device that has not seen the ending arrives late: it completes the step, which counts.
   Match late = s.fresh(2);
   for (size_t i = 0; i < s.sent.size(); ++i)
     if (i != endA && i != endB)
       late.receive(s.sent[i].first, s.sent[i].second);
   ASSERT_FALSE(late.outcome());
-  ASSERT_TRUE(late.play(std::vector<uint8_t>{0}));
+  ASSERT_TRUE(late.commit(std::vector<uint8_t>{0}));
   s.take(late, 2);
   s.deliver();
   for (Match& m : s.seat) {
     EXPECT_EQ(m.outcome(), ended({})) << "an ending above a complete step names no seat";
-    EXPECT_EQ(m.length(), 5u);
-    EXPECT_EQ(m.state().at(1), 5) << "the fourth round was played";
+    EXPECT_EQ(m.length(), 8u);
+    EXPECT_EQ(m.state().at(1), 4) << "the fourth round committed, not revealed";
     EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
   }
 }
 
 TEST(Ending, AMatchComesBackOnlyWhenEverySeatPlaysOn) {
-  // Carol plays round 5 alone (the solo round); Alice and Bob end at index 5 before seeing it. Her move stands, the
-  // ending stands above it; then the others build on it one at a time, and only when all three have played on does
-  // the match come back.
+  // Carol plays round 5 alone (the solo round, index 9); Alice and Bob end at index 9 before seeing it. Her move stands,
+  // the ending stands above it; then the others commit to the next round one at a time, and only when all three have
+  // played on does the match come back.
   Seats s(3, std::make_shared<Rounds>(), Bytes{5});
   s.rounds(4);
   ASSERT_EQ(s.seat[2].turn().seats, std::vector<Seat>{2});
@@ -235,27 +246,27 @@ TEST(Ending, AMatchComesBackOnlyWhenEverySeatPlaysOn) {
   }
   s.give(s.seat[0], 0);
   EXPECT_EQ(s.seat[0].outcome(), ended({})) << "Carol's move counts; the ending stands above it";
-  EXPECT_EQ(s.seat[0].length(), 6u);
+  EXPECT_EQ(s.seat[0].length(), 10u);
   for (size_t k = 0; k < 3; ++k) {
-    ASSERT_TRUE(on[k].play(std::vector<uint8_t>{0})) << "seat " << k;
+    ASSERT_TRUE(on[k].commit(std::vector<uint8_t>{0})) << "seat " << k;
     s.take(on[k], k);
     s.deliver();
     for (Match& m : s.seat) {
       if (k < 2) {
         EXPECT_EQ(m.outcome(), ended({})) << "after seat " << k << " played on";
-        EXPECT_EQ(m.length(), 6u);
+        EXPECT_EQ(m.length(), 10u);
       } else {
         EXPECT_FALSE(m.outcome()) << "every seat played on: the match came back";
-        EXPECT_EQ(m.length(), 7u);
+        EXPECT_EQ(m.length(), 11u);
       }
     }
   }
 }
 
-TEST(Ending, EndMovesAfterNoStepOrInAnotherStateDoNotPushOutTheRealOne) {
+TEST(Ending, EndMovesAfterNoStepOrInAnotherStateEndNothing) {
   // Alice makes four end moves at the open index whose `previous` names no step anyone holds, and four whose state is
-  // not the log's, then her real one. A device given the false ones first and one given the real one first both hold
-  // the real one: the false ones are not held. With Bob's, the match ends on both.
+  // not the log's, then her real one. A device holds every one (pp-specs PL018), in either order: those after no step
+  // held may yet follow one, those in another state never fit there. Only the real one ends, with Bob's.
   Seats s(3);
   s.rounds(2);
   const uint64_t k = s.seat[0].length();
@@ -279,21 +290,26 @@ TEST(Ending, EndMovesAfterNoStepOrInAnotherStateDoNotPushOutTheRealOne) {
   Match x = s.fresh(2), y = s.fresh(2);
   s.give(x, 0);
   s.give(y, 0);
-  for (const Bytes& b : sham)
-    EXPECT_EQ(x.receive(testing::kAlice, b), Receipt::Refused);
+  for (size_t i = 0; i < sham.size(); ++i) {
+    const Receipt r = x.receive(testing::kAlice, sham[i]);
+    if (i < 4)
+      EXPECT_NE(r, Receipt::Refused) << i;
+    else
+      EXPECT_EQ(r, Receipt::Refused) << i;
+  }
   x.receive(testing::kAlice, real);
   y.receive(testing::kAlice, real);
   for (const Bytes& b : sham)
-    EXPECT_EQ(y.receive(testing::kAlice, b), Receipt::Refused);
+    y.receive(testing::kAlice, b);
   for (Match* m : {&x, &y}) {
+    EXPECT_FALSE(m->outcome()) << "one seat alone";
     m->receive(testing::kBob, bobs);
     EXPECT_EQ(m->outcome(), ended({0, 1, 2}));
   }
 }
 
-TEST(Ending, AnEndMoveAfterAStepNotYetHeldIsTakenWhenGivenAgain) {
-  // An end move that comes before the step it follows is refused for now, as a far-ahead record is; given again once
-  // the device holds that step, it counts.
+TEST(Ending, AnEndMoveAfterAStepNotYetHeldCountsOnceTheStepArrives) {
+  // An end move that comes before the step it follows is held (pp-specs PL018), and counts once that step arrives.
   Seats s(3);
   s.rounds(2);
   const size_t before = s.sent.size() - 1;
@@ -305,11 +321,13 @@ TEST(Ending, AnEndMoveAfterAStepNotYetHeldIsTakenWhenGivenAgain) {
   Match d = s.fresh(2);
   for (size_t i = 0; i <= before; ++i)
     d.receive(s.sent[i].first, s.sent[i].second);
-  EXPECT_EQ(d.receive(s.sent[a].first, s.sent[a].second), Receipt::Refused);
-  EXPECT_EQ(d.receive(s.sent[b].first, s.sent[b].second), Receipt::Refused);
-  s.give(d, 0);
+  EXPECT_EQ(d.receive(s.sent[a].first, s.sent[a].second), Receipt::Held);
+  EXPECT_EQ(d.receive(s.sent[b].first, s.sent[b].second), Receipt::Held);
+  EXPECT_FALSE(d.outcome());
+  for (size_t i = before + 1; i < a; ++i)
+    d.receive(s.sent[i].first, s.sent[i].second);
   EXPECT_EQ(d.outcome(), ended({0, 1, 2}));
-  EXPECT_EQ(d.length(), 4u);
+  EXPECT_EQ(d.length(), 7u);
 }
 
 TEST(Ending, AnEndingUnderStepsEverySeatBuiltIsVoid) {
@@ -322,60 +340,52 @@ TEST(Ending, AnEndingUnderStepsEverySeatBuiltIsVoid) {
   s.deliver();
   for (Match& m : s.seat) {
     EXPECT_FALSE(m.outcome());
-    EXPECT_EQ(m.length(), 8u);
+    EXPECT_EQ(m.length(), 15u);
   }
 }
 
 TEST(Ending, EndingAtTheLastCompleteStepOrTheOpenOneGivesTheSameLog) {
-  // All three play rounds 1-4; Alice and Bob play the fifth, Carol does not. Ending at index 4 (the last complete
-  // step) or at 5 (the open one) stops the log at the same place; at 3 it is void, every seat having played step 4.
-  for (const size_t at : {3u, 4u, 5u}) {
+  // All three play rounds 1-4 (index 8 holds round 4's reveals); Alice and Bob commit to the fifth, Carol does not.
+  // Ending at index 8 (the last complete step) or at 9 (the open one) stops the log at the same place; at 7 it is
+  // void, every seat having played step 8.
+  for (const size_t at : {7u, 8u, 9u}) {
     Seats s(3);
-    std::vector<size_t> upTo;
-    for (size_t r = 0; r < 4; ++r) {
-      upTo.push_back(s.sent.size() - 1);
-      s.rounds(1);
-    }
-    upTo.push_back(s.sent.size() - 1);
+    s.rounds(4);
     s.round({0, 1});
-    s.endAt(0, upTo.at(at - 1));
-    s.endAt(1, upTo.at(at - 1));
+    const size_t last = s.upTo.at(at);
+    s.endAt(0, last);
+    s.endAt(1, last);
     s.deliver();
     for (Match& m : s.seat) {
-      if (at == 3) {
-        EXPECT_FALSE(m.outcome());
-        EXPECT_EQ(m.length(), 5u);
-        continue;
-      }
-      EXPECT_EQ(m.length(), 5u) << "ending at " << at;
+      EXPECT_EQ(m.length(), 9u) << "ending at " << at;
       EXPECT_EQ(m.state().at(1), 5) << "four rounds played";
-      EXPECT_EQ(m.outcome(), at == 4 ? ended({}) : ended({2})) << "ending at " << at;
+      if (at == 7)
+        EXPECT_FALSE(m.outcome());
+      else
+        EXPECT_EQ(m.outcome(), at == 8 ? ended({}) : ended({2})) << "ending at " << at;
     }
   }
 }
 
 TEST(Ending, OfTwoEndingsTheLowerStopsUnlessEverySeatPlayedOnAboveIt) {
-  // Four seats. Rounds 1-4 by all; Alice, Bob and Carol play the fifth, Dave does not. Alice and Bob end at the open
-  // step (5). Carol and Dave end lower: at 4, where nobody built a complete step above, it stops the match; at 3,
-  // where all four played step 4, it is void and the higher ending stops it.
-  for (const size_t lower : {3u, 4u}) {
+  // Four seats. Rounds 1-4 by all; Alice, Bob and Carol commit to the fifth, Dave does not. Alice and Bob end at the
+  // open step (9). Carol and Dave end lower: at 8, where nobody built a complete step above, it stops the match; at 7,
+  // where all four played step 8, it is void and the higher ending stops it.
+  for (const size_t lower : {7u, 8u}) {
     Seats s(4);
-    std::vector<size_t> upTo;
-    for (size_t r = 0; r < 4; ++r) {
-      upTo.push_back(s.sent.size() - 1);
-      s.rounds(1);
-    }
+    s.rounds(4);
     s.round({0, 1, 2});
     ASSERT_TRUE(s.seat[0].end());
     s.take(0);
     ASSERT_TRUE(s.seat[1].end());
     s.take(1);
-    s.endAt(2, upTo.at(lower - 1));
-    s.endAt(3, upTo.at(lower - 1));
+    const size_t last = s.upTo.at(lower);
+    s.endAt(2, last);
+    s.endAt(3, last);
     s.deliver();
     for (Match& m : s.seat) {
-      EXPECT_EQ(m.length(), 5u) << "lower at " << lower;
-      EXPECT_EQ(m.outcome(), lower == 4 ? ended({}) : ended({3})) << "lower at " << lower;
+      EXPECT_EQ(m.length(), 9u) << "lower at " << lower;
+      EXPECT_EQ(m.outcome(), lower == 8 ? ended({}) : ended({3})) << "lower at " << lower;
     }
   }
 }
@@ -400,20 +410,20 @@ TEST(Ending, AGiveUpAndAnEndingAtOneIndexGiveTheSameLogInEveryOrder) {
     for (size_t i : order)
       d.receive(s.sent[i].first, s.sent[i].second);
     EXPECT_EQ(d.outcome(), (Outcome{Outcome::Kind::GaveUp, {2}}));
-    EXPECT_EQ(d.length(), 5u);
+    EXPECT_EQ(d.length(), 8u);
     EXPECT_TRUE(MatchProbe::settlesAsFromZero(d));
   } while (std::next_permutation(order.begin(), order.end()));
 }
 
 TEST(Ending, TheRulesAreHandedTheSameMovesOnEveryDeviceOnceTheRecordsAreGivenAgain) {
-  // Four seats; at the fifth round Alice and Bob play and end, Carol plays, Dave does not. Two devices hold different
-  // parts of the open step first; given every record, both hand the rules Alice's, Bob's and Carol's moves. Dave's late
-  // move completes the step: the rules are handed nothing, the step having been played.
+  // Four seats; at the fifth round Alice and Bob commit and end, Carol commits, Dave does not. Two devices hold
+  // different parts of the open step first; given every record, both hand the rules Alice's, Bob's and Carol's
+  // commitments. Dave's late one completes the step: the rules are handed nothing, the step having been played.
   Seats s(4, std::make_shared<ScoredRounds>());
   s.rounds(4);
   const size_t top = s.sent.size() - 1;
   for (size_t k : {0u, 1u, 2u}) {
-    ASSERT_TRUE(s.seat[k].play(std::vector<uint8_t>{0}));
+    ASSERT_TRUE(s.seat[k].commit(std::vector<uint8_t>{0}));
     s.take(k);
   }
   for (size_t k : {0u, 1u}) {
@@ -436,19 +446,19 @@ TEST(Ending, TheRulesAreHandedTheSameMovesOnEveryDeviceOnceTheRecordsAreGivenAga
   s.give(y, 0);
   for (Match* m : {&x, &y})
     EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::Won, {0, 1, 2}}));
-  ASSERT_TRUE(s.seat[3].play(std::vector<uint8_t>{0}));
+  ASSERT_TRUE(s.seat[3].commit(std::vector<uint8_t>{0}));
   s.take(3);
   s.give(x, 0);
   s.give(y, 0);
   for (Match* m : {&x, &y}) {
     EXPECT_EQ(m->outcome(), (Outcome{Outcome::Kind::Won, {}})) << "the step is played: nothing handed";
-    EXPECT_EQ(m->length(), 6u);
+    EXPECT_EQ(m->length(), 10u);
   }
 }
 
 TEST(Ending, AGiveUpIsScoredByTheRulesFromTheMovesHeldForTheStepItStoodOver) {
-  // pp-specs PL012: what giving up does is the rules'. Alice and Bob play the third round, Carol gives up instead of
-  // answering: a game that scores a give-up as an ending is handed Alice's and Bob's moves; one that says nothing ends
+  // pp-specs PL012: what giving up does is the rules'. Alice and Bob commit to the third round, Carol gives up instead
+  // of answering: a game that scores a give-up as an ending is handed Alice's and Bob's moves; one that says nothing ends
   // the match naming Carol.
   for (const bool scored : {false, true}) {
     Seats s(3, scored ? std::shared_ptr<const Rules>(std::make_shared<ScoredRounds>()) : std::make_shared<Rounds>());
@@ -460,7 +470,7 @@ TEST(Ending, AGiveUpIsScoredByTheRulesFromTheMovesHeldForTheStepItStoodOver) {
     for (Match& m : s.seat) {
       const Outcome expected = scored ? Outcome{Outcome::Kind::Won, {0, 1}} : Outcome{Outcome::Kind::GaveUp, {2}};
       EXPECT_EQ(m.outcome(), expected);
-      EXPECT_EQ(m.length(), 4u);
+      EXPECT_EQ(m.length(), 6u);
       EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
     }
   }

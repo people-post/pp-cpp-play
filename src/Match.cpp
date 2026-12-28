@@ -1,6 +1,7 @@
 #include "play/Match.h"
 
 #include <algorithm>
+#include <bit>
 
 namespace pp::play {
 namespace {
@@ -38,6 +39,10 @@ Digest digestFrom(std::span<const uint8_t> bytes) {
   Digest d{};
   std::copy_n(bytes.begin(), d.size(), d.begin());
   return d;
+}
+
+uint8_t bit(Seat seat) {
+  return static_cast<uint8_t>(1u << seat);
 }
 
 bool contains(const std::vector<Seat>& seats, Seat seat) {
@@ -80,7 +85,8 @@ Match::Match(std::shared_ptr<const Rules> rules, Invitation invitation, MatchId 
       id_(id),
       seed_(seed),
       selfId_(std::move(self)),
-      positions_(1) {
+      positions_(1),
+      root_(std::make_unique<Node>()) {
   for (size_t i = 0; i < invitation_.players.size(); ++i) {
     if (invitation_.players[i] == selfId_) {
       self_ = static_cast<Seat>(i);
@@ -344,11 +350,19 @@ Match::Position Match::apply(const Held& m, const Position& at, const Position& 
 }
 
 Match::Position Match::applyStep(const Candidate& step, const Position& at) const {
+  ++stepsApplied_;
   Position next = at;
   for (const Held* m : step.moves)
     next = apply(*m, next, at);
   if (!next.outcome && !next.state.empty()) {
     next.outcome = rules_->outcome(next.state);
+  }
+  // An open turn names one seat: what several open moves of one seat in one step mean is not decided (pp-specs PL018),
+  // so a turn that names more ends the match drawn there, as a start the rules refuse does.
+  if (!next.outcome && !next.state.empty()) {
+    const Turn turn = rules_->turn(next.state);
+    if (turn.kind == TurnKind::Open && turn.seats.size() > 1)
+      next.outcome = Outcome{Outcome::Kind::Drawn, {}};
   }
   // The turn has at most limit::kTurnSteps steps, the start included: there the match ends, scored as an ending with no
   // step open (pp-specs PL017, amended 2026-12-24). Every game's rules end it before.
@@ -357,69 +371,12 @@ Match::Position Match::applyStep(const Candidate& step, const Position& at) cons
   return next;
 }
 
-std::vector<Match::Candidate> Match::completeSteps(uint64_t index, const MoveHash& previous, const Position& at,
-                                                   std::optional<MoveHash>* outOfStep) const {
-  std::vector<Candidate> out;
-  const auto bucket = moves_.find(index);
-  if (at.outcome || bucket == moves_.end())
-    return out;
-  // The moves that fit here: each move outside the turn is a step of one; the turn's moves make a step with one
-  // move of every seat the turn names, and a seat with two makes two steps (docs/KIT.md § The log).
-  std::map<Seat, std::vector<std::pair<MoveHash, const Held*>>> bySeat;
-  for (const auto& [hash, m] : bucket->second) {
-    if (m.move.previous != previous || m.move.action == Action::End)
-      continue;
-    const Fit f = fits(m, index, at);
-    if (f == Fit::OutOfStep && outOfStep && !*outOfStep)
-      *outOfStep = hash;
-    if (f != Fit::Yes)
-      continue;
-    if (index == 0 || !ofTheTurn(m.move.action))
-      out.push_back(Candidate{{&m}, {hash}, hash});
-    else
-      bySeat[m.move.seat].emplace_back(hash, &m);
-  }
-  if (index == 0 || bySeat.empty())
-    return out;
-  const Turn turn = turnAt(at);
-  for (Seat s : turn.seats)
-    if (!bySeat.contains(s))
-      return out;
-  // Every choice of one move per seat, in seat order (Turn::seats is in seat order; a seat holds at most a few moves
-  // at one index: docs/FORMAT.md § Limits).
-  std::vector<Seat> seats = turn.seats;
-  std::sort(seats.begin(), seats.end());
-  std::vector<size_t> pick(seats.size(), 0);
-  for (;;) {
-    Candidate c;
-    for (size_t k = 0; k < seats.size(); ++k) {
-      const auto& [hash, m] = bySeat.at(seats[k])[pick[k]];
-      c.moves.push_back(m);
-      c.hashes.push_back(hash);
-    }
-    c.hash = stepHashOf(c.hashes);
-    out.push_back(std::move(c));
-    size_t k = 0;
-    while (k < seats.size() && ++pick[k] == bySeat.at(seats[k]).size())
-      pick[k++] = 0;
-    if (k == seats.size())
-      break;
-  }
-  return out;
-}
-
 bool Match::movedInOpenStep(Seat seat) const {
-  const uint64_t index = log_.size();
-  const auto bucket = moves_.find(index);
-  if (bucket == moves_.end() || index == 0)
+  // A move of the turn held after the log's last step, fitting there (Node::turnMoves).
+  if (logNodes_.empty() || position_.outcome)
     return false;
-  const MoveHash previous = previousAt(index);
-  for (const auto& [hash, m] : bucket->second) {
-    if (m.move.seat == seat && m.move.previous == previous && ofTheTurn(m.move.action) &&
-        fits(m, index, position_) == Fit::Yes)
-      return true;
-  }
-  return false;
+  const auto it = logNodes_.back()->turnMoves.find(seat);
+  return it != logNodes_.back()->turnMoves.end() && !it->second.empty();
 }
 
 bool Match::onLog(const MoveHash& move) const {
@@ -439,81 +396,320 @@ Match::Back Match::previousOfStep(uint64_t index, const MoveHash& step, MoveHash
   }
   // A step of more: its moves all name the same step before, so where the turn's moves held here name one, it is
   // that one. Where they name several, the moves held do not tell which.
-  std::optional<MoveHash> named;
-  for (const auto& [hash, m] : bucket->second) {
-    if (!ofTheTurn(m.move.action))
-      continue;
-    if (named && *named != m.move.previous)
-      return Back::Unclear;
-    named = m.move.previous;
-  }
-  if (!named)
+  const auto named = turnNaming_.find(index);
+  if (named == turnNaming_.end() || named->second.empty())
     return Back::NotHeld;
-  *out = *named;
+  if (named->second.size() > 1)
+    return Back::Unclear;
+  *out = *named->second.begin();
   return Back::Found;
 }
 
-void Match::settleFrom(uint64_t from) {
-  // What stands before `from` does not change: the steps there, what they build on, and the positions are the same.
-  from = std::min<uint64_t>(from, log_.size());
-  log_.resize(from);
-  if (positions_.empty())
-    positions_.emplace_back();
-  positions_.resize(from + 1);
-  if (outOfStep_ && outOfStepIndex_ >= from)
-    outOfStep_.reset();
-  Position at = positions_[from];
-  for (uint64_t index = from;; ++index) {
-    std::optional<MoveHash> outOfStep;
-    std::vector<Candidate> steps = completeSteps(index, previousAt(index), at, &outOfStep);
-    if (outOfStep && !outOfStep_) {
-      outOfStep_ = outOfStep;
-      outOfStepIndex_ = index;
-    }
-    if (steps.empty()) {
-      break;
-    }
-    // Of more than one complete step, the one with the most changes of seat along a branch that starts with it, and
-    // of those the lower hash.
-    size_t pick = 0;
-    if (steps.size() > 1) {
-      const std::vector<uint64_t> weight = weights(steps, index, at);
-      for (size_t k = 1; k < steps.size(); ++k) {
-        if (weight[k] > weight[pick] || (weight[k] == weight[pick] && steps[k].hash < steps[pick].hash))
-          pick = k;
+Match::Node* Match::nodeNamed(uint64_t index, const MoveHash& previous) {
+  if (index == 0)
+    return previous == MoveHash{id_.bytes} ? root_.get() : nullptr;
+  const auto it = nodes_.find({index - 1, previous});
+  return it == nodes_.end() ? nullptr : &it->second;
+}
+
+void Match::place(const MoveHash& hash, const Held& m) {
+  if (Node* p = nodeNamed(m.move.index, m.move.previous))
+    judge(*p, hash, m);
+  // A reveal names a step and lists its moves (docs/FORMAT.md § Move): the step is formed from them once each is held
+  // and fits after one step (pp-specs PL018).
+  if (m.move.action == Action::Reveal && !m.move.step.empty() && m.move.step.size() > 1) {
+    const uint64_t c = m.move.index - 1;
+    if (const auto first = moves_.find(c); first != moves_.end()) {
+      if (const auto held = first->second.find(m.move.step.front()); held != first->second.end()) {
+        if (Node* p = nodeNamed(c, held->second.move.previous)) {
+          formNamed(*p, m.move.previous);
+          dirty(p);
+        }
       }
     }
-    at = applyStep(steps[pick], at);
-    log_.push_back(Step{steps[pick].hash, steps[pick].hashes});
-    positions_.push_back(at);
   }
-  position_ = std::move(at);
+  flush();
+}
+
+void Match::judge(Node& p, const MoveHash& hash, const Held& m) {
+  dirty(&p);
+  const uint64_t i = childIndex(p);
+  const Move& mv = m.move;
+  const Fit fit = fits(m, i, p.after);
+  if (mv.action == Action::End) {
+    // Not a step: an ending at the next index, judged after the step it names (pp-specs PL014).
+    if (fit == Fit::Yes)
+      p.enders = static_cast<uint8_t>(p.enders | bit(mv.seat));
+    return;
+  }
+  if (fit == Fit::OutOfStep && (!p.outOfStep || hash < *p.outOfStep))
+    p.outOfStep = hash;
+  if (fit != Fit::Yes)
+    return;
+  if (mv.action == Action::Commit) {
+    uint8_t& n = p.commitments[mv.seat];
+    n = static_cast<uint8_t>(std::min(n + 1, 2));
+  }
+  // Each move outside the turn is a step of one, and so is a move of a turn that names one seat; a turn of several
+  // seats makes steps of one move of each (formLowest, formNamed).
+  if (i == 0 || !ofTheTurn(mv.action)) {
+    addChild(p, Candidate{{&m}, {hash}, hash});
+    return;
+  }
+  p.turnMoves[mv.seat].insert(hash);
+  if (turnAt(p.after).seats.size() == 1) {
+    addChild(p, Candidate{{&m}, {hash}, hash});
+    return;
+  }
+  if (const auto listed = listing_.find({i, hash}); listed != listing_.end())
+    for (const MoveHash& step : listed->second)
+      formNamed(p, step);
+  formLowest(p);
+}
+
+Match::Candidate Match::candidateOf(uint64_t index, std::vector<MoveHash> hashes) const {
+  Candidate c;
+  for (const MoveHash& h : hashes)
+    c.moves.push_back(&moves_.at(index).at(h));
+  c.hash = stepHashOf(hashes);
+  c.hashes = std::move(hashes);
+  return c;
+}
+
+void Match::formLowest(Node& p) {
+  // A step of several moves is formed from each seat's lowest-hash move that fits (pp-specs PL018).
+  std::vector<Seat> seats = turnAt(p.after).seats;
+  if (seats.size() < 2)
+    return;
+  std::sort(seats.begin(), seats.end());
+  std::vector<MoveHash> lowest;
+  for (Seat s : seats) {
+    const auto it = p.turnMoves.find(s);
+    if (it == p.turnMoves.end() || it->second.empty())
+      return;
+    lowest.push_back(*it->second.begin());
+  }
+  ++stepsTried_;
+  const MoveHash hash = stepHashOf(lowest);
+  if (p.lowest == hash)
+    return;
+  const std::optional<MoveHash> old = p.lowest;
+  p.lowest = hash;
+  addChild(p, candidateOf(childIndex(p), std::move(lowest)));
+  if (old && !p.named.contains(*old) && p.children.contains(*old))
+    removeChild(p, *old);
+}
+
+void Match::formNamed(Node& p, const MoveHash& step) {
+  // A step of several moves is also formed where a reveal at the next index names it (pp-specs PL018): from the moves
+  // the reveal lists, in seat order, once each is held, fits after `p`, and is of the seat the turn names there, and
+  // the reveal opens its own seat's commitment among them. One step for each hash reveals name, whatever the seats
+  // send; nothing to search.
+  if (p.named.contains(step))
+    return;
+  const uint64_t i = childIndex(p);
+  const auto list = stepLists_.find({i, step});
+  if (list == stepLists_.end())
+    return;
+  std::vector<Seat> seats = turnAt(p.after).seats;
+  if (seats.size() < 2 || list->second.size() != seats.size())
+    return;
+  std::sort(seats.begin(), seats.end());
+  for (size_t k = 0; k < seats.size(); ++k) {
+    const auto it = p.turnMoves.find(seats[k]);
+    if (it == p.turnMoves.end() || !it->second.contains(list->second[k]))
+      return;
+  }
+  const auto openers = stepOpeners_.find({i, step});
+  if (openers == stepOpeners_.end())
+    return;
+  bool opened = false;
+  for (size_t k = 0; k < seats.size() && !opened; ++k) {
+    const Move& listed = moves_.at(i).at(list->second[k]).move;
+    opened = listed.action == Action::Commit && listed.payload.size() == limit::kSecretBytes &&
+             openers->second.contains({seats[k], digestFrom(listed.payload)});
+  }
+  if (!opened)
+    return;
+  ++stepsTried_;
+  p.named.insert(step);
+  if (!p.children.contains(step))
+    addChild(p, candidateOf(i, list->second));
+}
+
+void Match::addChild(Node& p, Candidate step) {
+  if (p.children.contains(step.hash))
+    return;
+  const uint64_t index = childIndex(p);
+  const MoveHash hash = step.hash;
+  // A step's hash names the step before it, so a node is under one parent only.
+  Node& n = nodes_.try_emplace({index, hash}).first->second;
+  n.index = index;
+  n.parent = &p;
+  uint64_t within = 0;
+  for (size_t k = 0; k < step.moves.size(); ++k) {
+    n.seats = static_cast<uint8_t>(n.seats | bit(step.moves[k]->move.seat));
+    within += k > 0 && step.moves[k]->move.seat != step.moves[k - 1]->move.seat ? 1 : 0;
+  }
+  // PL011's changes of seat, the change into the step counted with it (pp-specs PL018).
+  const bool into = p.parent && step.moves.front()->move.seat != p.step.moves.back()->move.seat;
+  n.own = within + (into ? 1 : 0);
+  n.after = applyStep(step, p.after);
+  n.step = std::move(step);
+  p.children.emplace(hash, &n);
+  if (const auto above = naming_.find({index + 1, hash}); above != naming_.end())
+    for (const MoveHash& h : above->second)
+      toJudge_.emplace_back(&n, h);
+  dirty(&n);
+}
+
+void Match::removeChild(Node& p, const MoveHash& hash) {
+  Node* gone = p.children.at(hash);
+  if (gone->inParent)
+    p.ranked[gone->kind].erase(Rank{gone->rankedWeight, hash, gone});
+  p.children.erase(hash);
+  std::vector<Node*> todo{gone};
+  std::set<const Node*> erased;
+  while (!todo.empty()) {
+    Node* n = todo.back();
+    todo.pop_back();
+    for (const auto& [h, child] : n->children)
+      todo.push_back(child);
+    dirty_.erase({n->index + 1, n->step.hash});
+    erased.insert(n);
+    nodes_.erase({n->index, n->step.hash});
+  }
+  std::erase_if(toJudge_, [&](const auto& j) { return erased.contains(j.first); });
+  dirty(&p);
+}
+
+void Match::read(Node& n) {
+  // What the log reads off a step's children (docs/KIT.md § The log, pp-specs PL011, PL014, PL016, PL018): its weight,
+  // the child its settled branch goes on to, the seats on that branch, and whether an ending or double stands on it.
+  const size_t players = invitation_.players.size();
+  const auto all = static_cast<uint8_t>((1u << players) - 1);
+  const Rank* top[3] = {};
+  uint64_t most = 0;
+  for (int k = 0; k < 3; ++k) {
+    if (n.ranked[k].empty())
+      continue;
+    top[k] = &*n.ranked[k].begin();
+    most = std::max(most, top[k]->weight);
+  }
+  n.weight = n.own + most;
+  // With an ended child, a child not ended with every seat on its branch stands before it, and the ended ones before
+  // the rest; with none, the heaviest, then the lower hash (PL011).
+  const Rank* pick = nullptr;
+  if (top[kEnded])
+    pick = top[kEverySeat] ? top[kEverySeat] : top[kEnded];
+  else if (!top[kEverySeat] || !top[kOther])
+    pick = top[kEverySeat] ? top[kEverySeat] : top[kOther];
+  else
+    pick = *top[kOther] < *top[kEverySeat] ? top[kOther] : top[kEverySeat];
+  n.best = pick ? pick->node : nullptr;
+  const Node* b = n.best;
+  // An ending at the next index stands unless every seat has a move on the settled branch above the step there; a
+  // double, unless every seat has one above its step of reveals.
+  const bool doubled =
+      std::any_of(n.commitments.begin(), n.commitments.end(), [](const auto& c) { return c.second > 1; });
+  n.endingStands = std::popcount(n.enders) >= 2 && !(b && b->above == all);
+  n.doubleStands = doubled && !(b && !b->stops() && b->best && b->best->above == all);
+  uint8_t above = 0;
+  if (b) {
+    above = b->seats;
+    if (n.doubleStands && !n.endingStands)
+      above = static_cast<uint8_t>(above | (b->best ? b->best->seats : 0));
+    else if (!n.stops())
+      above = static_cast<uint8_t>(above | b->above);
+  }
+  n.above = above;
+  n.ended = n.stops() || (b && b->ended);
+  if (!n.parent)
+    return;
+  const Kind kind = n.ended ? kEnded : ((n.seats | n.above) == all ? kEverySeat : kOther);
+  if (n.inParent && kind == n.kind && n.weight == n.rankedWeight)
+    return;
+  if (n.inParent)
+    n.parent->ranked[n.kind].erase(Rank{n.rankedWeight, n.step.hash, &n});
+  n.parent->ranked[kind].insert(Rank{n.weight, n.step.hash, &n});
+  n.kind = kind;
+  n.rankedWeight = n.weight;
+  n.inParent = true;
+}
+
+void Match::dirty(Node* n) {
+  dirty_.emplace(std::pair{n->parent ? n->index + 1 : 0, n->step.hash}, n);
+}
+
+void Match::flush() {
+  while (!toJudge_.empty()) {
+    const auto [n, h] = toJudge_.back();
+    toJudge_.pop_back();
+    judge(*n, h, moves_.at(childIndex(*n)).at(h));
+  }
+  // The deepest first: a node is read after every child of it that changed.
+  while (!dirty_.empty()) {
+    Node* n = dirty_.begin()->second;
+    dirty_.erase(dirty_.begin());
+    read(*n);
+    if (n->parent)
+      dirty(n->parent);
+  }
+}
+
+void Match::rebuild() {
+  nodes_.clear();
+  logNodes_.clear();
+  log_.clear();
+  toJudge_.clear();
+  dirty_.clear();
+  root_ = std::make_unique<Node>();
+  if (const auto start = naming_.find({0, MoveHash{id_.bytes}}); start != naming_.end())
+    for (const MoveHash& h : start->second)
+      judge(*root_, h, moves_.at(0).at(h));
+  dirty(root_.get());
+  flush();
+  settle();
+}
+
+void Match::settle() {
+  // The log goes from the start along each step's settled branch; what stands below the first step that changed is
+  // the same, positions included.
+  if (positions_.empty())
+    positions_.emplace_back();
+  size_t k = 0;
+  const Node* n = root_->best;
+  while (n && k < logNodes_.size() && logNodes_[k] == n && log_[k].hash == n->step.hash) {
+    n = n->best;
+    ++k;
+  }
+  logNodes_.resize(k);
+  log_.resize(k);
+  positions_.resize(k + 1);
+  for (; n; n = n->best) {
+    logNodes_.push_back(const_cast<Node*>(n));
+    log_.push_back(Step{n->step.hash, n->step.hashes});
+    positions_.push_back(n->after);
+  }
+  position_ = positions_.back();
+  // The first move along the log that fits but for its state hash.
+  outOfStep_ = root_->outOfStep;
+  for (size_t i = 0; !outOfStep_ && i < logNodes_.size(); ++i)
+    outOfStep_ = logNodes_[i]->outOfStep;
   stopAtEnding();
   scoreGiveUp();
 }
 
 void Match::stopAtEnding() {
-  // The log is settled as though no end moves were held; the lowest standing ending then stops it (pp-specs PL014,
-  // docs/KIT.md § Ending a match).
+  // The lowest standing ending or double stops the log (pp-specs PL014, PL016, PL018; docs/KIT.md § Ending a match);
+  // of a double and an ending at its reveal index, the double.
   stop_.reset();
-  const size_t players = invitation_.players.size();
-  for (uint64_t k = 1; k <= log_.size() + 1; ++k) {
-    if (k >= 2 && stopAtDouble(k - 1))
+  stopByEnding_ = false;
+  const uint64_t n = log_.size();
+  for (uint64_t k = 1; k <= n + 1; ++k) {
+    if (k >= 2 && logNodes_[k - 2]->doubleStands && stopAtDouble(k - 1))
       return;
-    if (players < 3 || k > log_.size())
-      continue;
-    const auto bucket = moves_.find(k);
-    if (bucket == moves_.end())
-      continue;
-    std::set<Seat> enders;
-    for (const auto& [hash, m] : bucket->second) {
-      if (m.move.action == Action::End && m.move.previous == log_[k - 1].hash && fits(m, k, positions_[k]) == Fit::Yes)
-        enders.insert(m.move.seat);
-    }
-    if (enders.size() < 2)
-      continue;
-    // Void when every seat has moved above the log's step at k: the match came back.
-    if (k < log_.size() && seatsAbove(k).size() == players)
+    if (k > n || !logNodes_[k - 1]->endingStands)
       continue;
     if (k < log_.size()) {
       // The step at k is complete: the log stops after it, handing the rules no moves.
@@ -522,6 +718,7 @@ void Match::stopAtEnding() {
         at.outcome = rules_->ending(at.state, {}).value_or(Outcome{Outcome::Kind::Ended, {}});
       position_ = std::move(at);
       stop_ = k + 1;
+      stopByEnding_ = true;
       return;
     }
     // The step at k is open: the log stops before it, and the rules are handed its moves held.
@@ -537,21 +734,17 @@ void Match::stopAtEnding() {
     at.outcome = std::move(scored);
     position_ = std::move(at);
     stop_ = k;
+    stopByEnding_ = true;
     return;
   }
 }
 
 std::set<Seat> Match::doublers(uint64_t c) const {
   // Seats with two different commitments at c naming the log's step before it, each fitting there.
-  std::map<Seat, int> commits;
-  const auto bucket = moves_.find(c);
-  if (bucket == moves_.end() || c == 0 || c > log_.size())
+  if (c == 0 || c > log_.size())
     return {};
-  for (const auto& [hash, m] : bucket->second)
-    if (m.move.action == Action::Commit && m.move.previous == log_[c - 1].hash && fits(m, c, positions_[c]) == Fit::Yes)
-      ++commits[m.move.seat];
   std::set<Seat> out;
-  for (const auto& [seat, n] : commits)
+  for (const auto& [seat, n] : logNodes_[c - 1]->commitments)
     if (n > 1)
       out.insert(seat);
   return out;
@@ -559,11 +752,12 @@ std::set<Seat> Match::doublers(uint64_t c) const {
 
 bool Match::stopAtDouble(uint64_t c) {
   // pp-specs PL016: two different commitments of one seat for one step of commitments count as that seat's
-  // give-up at the reveal index, standing as an ending does.
+  // give-up at the reveal index, standing as an ending does (Node::doubleStands, on the step they name). Of seats
+  // doubling in one step, every one is named (pp-specs PL018): one seat's give-up is the rules' to score, several
+  // seats' the kit's.
   const std::set<Seat> doubled = doublers(c);
   if (doubled.empty())
     return false;
-  const Seat seat = *doubled.begin();
   uint64_t stop;
   std::vector<HeldMove> hands;
   if (c == log_.size()) {
@@ -573,28 +767,42 @@ bool Match::stopAtDouble(uint64_t c) {
         hands.push_back(std::move(h));
   } else {
     const uint64_t k = c + 1; // the reveal index
-    if (k < log_.size() && seatsAbove(k).size() == invitation_.players.size())
-      return false; // every seat played on: void
     if (k < log_.size()) {
       stop = k + 1;
     } else {
       stop = k;
       // The others' reveals held at k, whichever step of commitments they name: their commitments are the same bytes.
-      std::map<Seat, HeldMove> open;
-      if (const auto bucket = moves_.find(k); bucket != moves_.end()) {
-        for (const auto& [hash, m] : bucket->second) {
-          if (m.move.action == Action::Reveal && !doubled.contains(m.move.seat) && !open.contains(m.move.seat) &&
-              fits(m, k, positions_[k]) == Fit::Yes)
-            open.emplace(m.move.seat, HeldMove{m.move.seat, m.move.action, m.move.payload});
+      // The reveals that open one commitment carry the same secret and choice, so they differ, where they fit, only
+      // in the state hash: one is tried, and the others by their state hashes.
+      const Position& at = positions_[k];
+      if (at.exchange) {
+        std::optional<StateHash> expected;
+        for (const auto& [s, value] : at.exchange->commitments) {
+          const auto reveals = revealsOpening_.find({k, s, value});
+          if (doubled.contains(s) || reveals == revealsOpening_.end())
+            continue;
+          const Held& m = moves_.at(k).at(*reveals->second.begin());
+          const Fit fit = fits(m, k, at);
+          if (fit == Fit::OutOfStep) {
+            if (!expected)
+              expected = stateHash(k, at);
+            if (!revealStates_.at({k, s, value}).contains(*expected))
+              continue;
+          } else if (fit != Fit::Yes) {
+            continue;
+          }
+          hands.push_back(HeldMove{s, m.move.action, m.move.payload});
         }
       }
-      for (auto& [s, h] : open)
-        hands.push_back(std::move(h));
     }
   }
   Position at = positions_[stop];
-  if (!at.outcome)
-    at.outcome = rules_->gaveUp(at.state, seat, hands).value_or(Outcome{Outcome::Kind::GaveUp, {seat}});
+  if (!at.outcome) {
+    std::optional<Outcome> scored;
+    if (doubled.size() == 1)
+      scored = rules_->gaveUp(at.state, *doubled.begin(), hands);
+    at.outcome = scored ? std::move(*scored) : Outcome{Outcome::Kind::GaveUp, {doubled.begin(), doubled.end()}};
+  }
   position_ = std::move(at);
   stop_ = stop;
   return true;
@@ -603,18 +811,15 @@ bool Match::stopAtDouble(uint64_t c) {
 std::vector<HeldMove> Match::heldFor(uint64_t k) const {
   // The turn's moves held at k after the log's step before it that fit there, one per seat (the lower hash), in seat
   // order.
-  std::map<Seat, HeldMove> open;
-  const auto bucket = moves_.find(k);
-  if (bucket == moves_.end() || k == 0 || k > log_.size())
+  if (k == 0 || k > log_.size())
     return {};
-  for (const auto& [hash, m] : bucket->second) {
-    if (m.move.previous == log_[k - 1].hash && ofTheTurn(m.move.action) && !open.contains(m.move.seat) &&
-        fits(m, k, positions_[k]) == Fit::Yes)
-      open.emplace(m.move.seat, HeldMove{m.move.seat, m.move.action, m.move.payload});
-  }
   std::vector<HeldMove> out;
-  for (auto& [seat, h] : open)
-    out.push_back(std::move(h));
+  for (const auto& [seat, hashes] : logNodes_[k - 1]->turnMoves) {
+    if (hashes.empty())
+      continue;
+    const Move& m = moves_.at(k).at(*hashes.begin()).move;
+    out.push_back(HeldMove{seat, m.action, m.payload});
+  }
   return out;
 }
 
@@ -634,91 +839,35 @@ void Match::scoreGiveUp() {
     position_.outcome = std::move(scored);
 }
 
-std::set<Seat> Match::seatsAbove(uint64_t k) const {
-  // The seats with a move in a complete step on some branch above the log's step at k, walked breadth first.
-  std::set<Seat> seats;
-  struct Node {
-    uint64_t index;
-    MoveHash hash;
-    Position after;
-  };
-  std::vector<Node> nodes{{k, log_[k].hash, positions_[k + 1]}};
-  for (size_t n = 0; n < nodes.size() && seats.size() < invitation_.players.size(); ++n) {
-    const Node node = nodes[n];
-    for (const Candidate& c : completeSteps(node.index + 1, node.hash, node.after, nullptr)) {
-      for (const Held* m : c.moves)
-        seats.insert(m->move.seat);
-      nodes.push_back(Node{node.index + 1, c.hash, applyStep(c, node.after)});
-    }
+const Match::Held& Match::hold(const MoveHash& hash, Held held) {
+  const Move& mv = held.move;
+  naming_[{mv.index, mv.previous}].insert(hash);
+  if (ofTheTurn(mv.action))
+    turnNaming_[mv.index].insert(mv.previous);
+  ++movesOf_[mv.seat];
+  if (mv.action == Action::Reveal && mv.index > 0 && mv.payload.size() >= limit::kSecretBytes) {
+    const std::tuple key{mv.index, mv.seat,
+                         commitmentOf(id_, mv.index - 1, mv.seat, digestFrom(mv.payload),
+                                      std::span(mv.payload).subspan(limit::kSecretBytes))};
+    revealsOpening_[key].insert(hash);
+    revealStates_[key].insert(mv.state);
+    if (mv.step.size() > 1)
+      stepOpeners_[{mv.index - 1, mv.previous}].emplace(mv.seat, std::get<2>(key));
   }
-  return seats;
-}
-
-std::vector<uint64_t> Match::weights(const std::vector<Candidate>& steps, uint64_t index, const Position& at) const {
-  // The held moves form a tree of steps, each under the step its moves' `previous` names: walk the branches from each
-  // of `steps` breadth first, keeping only complete steps after their parent, then give each step, leaves first, its
-  // own changes of seat plus the most over its children of the child's weight and one when the child's first seat is
-  // not the parent's last. Each held step is visited once.
-  struct Node {
-    Candidate step;
-    uint64_t index;
-    size_t parent;
-    uint64_t weight;
-    std::optional<Position> after; // the position after it, until its children are found
-  };
-  const auto within = [](const Candidate& c) {
-    uint64_t n = 0;
-    for (size_t k = 1; k < c.moves.size(); ++k)
-      n += c.moves[k]->move.seat != c.moves[k - 1]->move.seat ? 1 : 0;
-    return n;
-  };
-  std::vector<Node> nodes;
-  for (const Candidate& c : steps)
-    nodes.push_back(Node{c, index, SIZE_MAX, within(c), applyStep(c, at)});
-  for (size_t k = 0; k < nodes.size(); ++k) {
-    const Position after = std::move(*nodes[k].after);
-    nodes[k].after.reset();
-    const uint64_t childIndex = nodes[k].index + 1;
-    for (Candidate& child : completeSteps(childIndex, nodes[k].step.hash, after, nullptr)) {
-      const uint64_t w = within(child);
-      Position next = applyStep(child, after);
-      nodes.push_back(Node{std::move(child), childIndex, k, w, std::move(next)});
-    }
+  if (mv.action == Action::Reveal && mv.step.size() > 1) {
+    stepLists_.emplace(std::pair{mv.index - 1, mv.previous}, mv.step);
+    for (const MoveHash& listed : mv.step)
+      listing_[{mv.index - 1, listed}].insert(mv.previous);
   }
-  for (size_t k = nodes.size(); k-- > steps.size();) {
-    Node& parent = nodes[nodes[k].parent];
-    const uint64_t change = nodes[k].step.moves.front()->move.seat != parent.step.moves.back()->move.seat ? 1 : 0;
-    parent.weight = std::max(parent.weight, within(parent.step) + nodes[k].weight + change);
-  }
-  std::vector<uint64_t> out;
-  for (size_t k = 0; k < steps.size(); ++k)
-    out.push_back(nodes[k].weight);
-  return out;
-}
-
-uint64_t Match::changesFrom(uint64_t index, MoveHash previous) const {
-  // A move can change the pick only at the fork its branch hangs from: the picks above it are on the log, and it can
-  // only add weight to them. Where the moves held do not tell which step a branch hangs from, from the start.
-  for (uint64_t at = index; at > 0; --at) {
-    if (at - 1 < log_.size() && log_[at - 1].hash == previous)
-      return at;
-    MoveHash before;
-    switch (previousOfStep(at - 1, previous, &before)) {
-      case Back::Found:
-        previous = before;
-        break;
-      case Back::NotHeld:
-        return log_.size();
-      case Back::Unclear:
-        return 0;
-    }
-  }
-  return 0;
+  if (mv.index == 0 && mv.action == Action::Reveal)
+    for (size_t at = 32; at + 32 <= mv.payload.size(); at += 32)
+      startsNaming_[digestFrom(std::span(mv.payload).subspan(at, 32))].insert(hash);
+  const uint64_t index = mv.index;
+  return moves_[index].emplace(hash, std::move(held)).first->second;
 }
 
 Receipt Match::add(const PlayerId& from, Bytes bytes, Move move) {
   const MoveHash hash = moveHashOf(bytes);
-  const uint64_t changes = changesFrom(move.index, move.previous);
   auto& bucket = moves_[move.index];
   if (const auto it = bucket.find(hash); it != bucket.end()) {
     const bool known = it->second.senders.contains(from);
@@ -727,9 +876,9 @@ Receipt Match::add(const PlayerId& from, Bytes bytes, Move move) {
       return Receipt::Duplicate;
     }
   } else {
-    bucket.emplace(hash, Held{std::move(bytes), std::move(move), {from}});
+    place(hash, hold(hash, Held{std::move(bytes), std::move(move), {from}}));
+    settle();
   }
-  settleFrom(changes);
   if (onLog(hash)) {
     return Receipt::Taken;
   }
@@ -803,16 +952,17 @@ Receipt Match::receive(const PlayerId& from, std::span<const uint8_t> bytes) {
     const Digest hash = acceptanceHashOf(bytes);
     if (acceptanceFor(acc->seat, hash))
       return Receipt::Duplicate;
-    if (const auto held = acceptances_.find(acc->seat);
-        held != acceptances_.end() && held->second.size() >= limit::kHeldPerSeat) {
+    if (recordsOf(acc->seat) >= limit::kPerPerson)
       return Receipt::Refused;
-    }
-    // After the start, only the acceptances index 0 names count: another is refused (docs/FORMAT.md).
-    if (started())
-      return Receipt::Refused;
+    // Held whenever it comes; a start counts only the acceptances it names (docs/KIT.md § Before the first move).
     acceptances_[acc->seat].emplace(hash, *acc);
     startIfReady();
-    settleFrom(0);
+    if (const auto starts = startsNaming_.find(hash); starts != startsNaming_.end()) {
+      for (const MoveHash& h : starts->second)
+        judge(*root_, h, moves_.at(0).at(h));
+      flush();
+      settle();
+    }
     return Receipt::Taken;
   }
   if (std::holds_alternative<Invitation>(*record)) {
@@ -821,30 +971,17 @@ Receipt Match::receive(const PlayerId& from, std::span<const uint8_t> bytes) {
   auto& move = std::get<Move>(*record);
   if (move.match != id_)
     return Receipt::OtherMatch;
-  // Only the seat's own person moves for it, and what a match holds off its log is bounded (docs/FORMAT.md § Limits).
+  // Only the seat's own person moves for it, at an index a match has; a match holds every record of a person up to
+  // what a carrier takes of one person in one match (pp-specs PL017 C7, PL018; docs/FORMAT.md § Limits). An end move
+  // is held whatever the log is, and judged where it is used.
   if (move.seat >= invitation_.players.size() || invitation_.players[move.seat] != from ||
-      move.index > log_.size() + limit::kAheadOfLog || move.index >= limit::kMatchIndices) {
+      move.index >= limit::kMatchIndices) {
     return Receipt::Refused;
   }
-  // An end move is held only after the log's step below it, and only where it fits there: one after a step the device
-  // does not hold, or with another state, is refused for now and taken when the carrier gives it again (docs/FORMAT.md
-  // § Limits). So the end moves a seat can have held at an index are one per step the log has had below it.
-  if (move.action == Action::End) {
-    if (move.index == 0 || move.index > log_.size() || log_[move.index - 1].hash != move.previous)
-      return Receipt::Refused;
-    const Held held{{}, move, {from}};
-    if (fits(held, move.index, positions_[move.index]) != Fit::Yes)
-      return Receipt::Refused;
-  }
-  if (const auto bucket = moves_.find(move.index); bucket != moves_.end()) {
-    const MoveHash hash = moveHashOf(bytes);
-    // End moves are counted apart from the others: one seat's moves at an index never push out its end move.
-    const bool end = move.action == Action::End;
-    const auto ofSeat = std::count_if(bucket->second.begin(), bucket->second.end(), [&](const auto& held) {
-      return held.second.move.seat == move.seat && (held.second.move.action == Action::End) == end;
-    });
-    if (!bucket->second.contains(hash) && static_cast<size_t>(ofSeat) >= limit::kHeldPerSeat)
-      return Receipt::Refused;
+  if (const auto bucket = moves_.find(move.index);
+      (bucket == moves_.end() || !bucket->second.contains(moveHashOf(bytes))) &&
+      recordsOf(move.seat) >= limit::kPerPerson) {
+    return Receipt::Refused;
   }
   const Receipt r = add(from, Bytes(bytes.begin(), bytes.end()), std::move(move));
   resendLost();
@@ -886,6 +1023,8 @@ Roe<void> Match::make(Action action, Bytes payload) {
   move.state = stateHash(move.index, position_);
   move.action = action;
   move.payload = std::move(payload);
+  if (action == Action::Reveal && move.index > 0)
+    move.step = log_.at(move.index - 1).moves; // the step it names, its moves in seat order
   auto bytes = encode(move);
   if (!bytes) {
     return bytes.error();
@@ -910,8 +1049,8 @@ Roe<void> Match::make(Action action, Bytes payload) {
     }
   }
   own_.insert(hash);
-  moves_[move.index].emplace(hash, std::move(held));
-  settleFrom(move.index);
+  place(hash, hold(hash, std::move(held)));
+  settle();
   outbox_.push_back(std::move(*bytes));
   return {};
 }
@@ -924,9 +1063,21 @@ void Match::resendLost() {
   const auto bucket = moves_.find(last);
   if (bucket == moves_.end())
     return;
-  for (const auto& [hash, m] : bucket->second) {
+  // This device's moves at that index, the lower hash first: read off the smaller of the two sets.
+  std::vector<MoveHash> mine;
+  if (own_.size() < bucket->second.size()) {
+    for (const MoveHash& h : own_)
+      if (bucket->second.contains(h))
+        mine.push_back(h);
+  } else {
+    for (const auto& [h, m] : bucket->second)
+      if (own_.contains(h))
+        mine.push_back(h);
+  }
+  for (const MoveHash& hash : mine) {
+    const Held& m = bucket->second.at(hash);
     const auto& stood = log_[last].moves;
-    if (!own_.contains(hash) || std::find(stood.begin(), stood.end(), hash) != stood.end() || resent_.contains(hash))
+    if (std::find(stood.begin(), stood.end(), hash) != stood.end() || resent_.contains(hash))
       continue;
     resent_.insert(hash);
     if (m.move.action == Action::Commit) {
@@ -970,6 +1121,7 @@ Roe<void> Match::accept() {
     return Error("accepted already");
   acceptances_[self_].emplace(hash, acc);
   outbox_.push_back(std::move(*bytes));
+  rebuild(); // a start held already may name this acceptance (another device of the person made it)
   return {};
 }
 
@@ -1157,19 +1309,22 @@ Roe<void> Match::acceptDraw() {
   return make(Action::AcceptDraw, {});
 }
 
+size_t Match::recordsOf(Seat seat) const {
+  size_t n = seat == invitation_.inviter ? 1 : 0;
+  if (const auto it = acceptances_.find(seat); it != acceptances_.end())
+    n += it->second.size();
+  if (const auto it = movesOf_.find(seat); it != movesOf_.end())
+    n += it->second;
+  return n;
+}
+
 Roe<void> Match::mayMake() const {
   if (barred_)
     return Error("the carrier takes no more records of this person in this match");
   if (outbox_.size() >= limit::kKeptEntries)
     return Error("the outbox is full: hand it to the carrier first");
   // The records of this person the match holds: no more than a carrier takes of one person in one match (PL017 C7).
-  size_t own = self_ == invitation_.inviter ? 1 : 0;
-  if (const auto it = acceptances_.find(self_); it != acceptances_.end())
-    own += it->second.size();
-  for (const auto& [index, bucket] : moves_)
-    own += static_cast<size_t>(std::count_if(bucket.begin(), bucket.end(),
-                                             [this](const auto& held) { return held.second.move.seat == self_; }));
-  if (own >= limit::kPerPerson)
+  if (recordsOf(self_) >= limit::kPerPerson)
     return Error("this person has made the most records a match takes");
   return {};
 }
@@ -1206,10 +1361,23 @@ void Match::bar() {
     }
   }
   outbox_.clear();
-  // From the start: a move taken away takes weight from every fork below it, so an earlier pick can change (adding
-  // one only adds weight, which is why add() may start at the fork).
-  if (removed)
-    settleFrom(0);
+  // The tree again from what is held: a move taken away can change any pick below it.
+  if (!removed)
+    return;
+  naming_.clear();
+  turnNaming_.clear();
+  stepLists_.clear();
+  stepOpeners_.clear();
+  listing_.clear();
+  revealsOpening_.clear();
+  revealStates_.clear();
+  startsNaming_.clear();
+  movesOf_.clear();
+  auto held = std::exchange(moves_, {});
+  for (auto& [index, bucket] : held)
+    for (auto& [hash, m] : bucket)
+      hold(hash, std::move(m));
+  rebuild();
 }
 
 std::vector<Bytes> Match::takeOutbox() {

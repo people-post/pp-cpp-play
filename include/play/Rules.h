@@ -44,7 +44,7 @@ struct Outcome {
   enum class Kind : uint8_t {
     Won,    // `seats` won
     Drawn,  // no one won (by the rules, or agreed)
-    GaveUp, // `seats` holds the one that gave up
+    GaveUp, // `seats` holds the one that gave up, or every seat that doubled in one step (pp-specs PL016, PL018)
     Ended,  // an ending stopped the match (pp-specs PL014), scored by the kit: `seats` holds the seats with no move
             // held for the step it stopped at (none when it stopped after a complete step)
   };
@@ -84,7 +84,7 @@ public:
   virtual std::optional<Outcome> ending(std::span<const uint8_t> state, std::span<const HeldMove> open) const;
   /** What `seat`'s giving up does (pp-specs PL012): `state` before the give-up, and the moves held for the step it
    *  stood over, as `ending` is handed them. Nothing: the kit's default, the match ends naming the seat
-   *  (Outcome::Kind::GaveUp). */
+   *  (Outcome::Kind::GaveUp). Not asked when several seats double in one step: the kit names them all. */
   virtual std::optional<Outcome> gaveUp(std::span<const uint8_t> state, Seat seat,
                                         std::span<const HeldMove> open) const;
 

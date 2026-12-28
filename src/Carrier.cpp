@@ -16,8 +16,7 @@ Roe<void> exchange(Match& match, Carrier& carrier, const Store& store) {
   // anything new. A record is new when the match stores it (taken, kept, held, out of step); one it refuses unstored
   // (bad bytes, the wrong person, past the limits, another match) comes back refused every round and is not new; a
   // stored record given again is a duplicate. A round goes on only after one that sent or stored something, and a
-  // match stores each record once and sends each of its moves once, so it ends. A move refused for now, too far past
-  // the log, is tried again in the round after the log grew.
+  // match stores each record once and sends each of its moves once, so it ends.
   for (;;) {
     // Kept before sent (docs/KIT.md): a device that dies after this sends the same again; before it, sent nothing.
     if (match.hasOutbox() && !store(match.keep()))

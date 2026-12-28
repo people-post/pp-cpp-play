@@ -12,11 +12,13 @@
 #include "play/Seed.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace pp::play {
@@ -162,10 +164,6 @@ private:
     std::vector<MoveHash> hashes;
     MoveHash hash;
   };
-  // The complete steps at `index` after the step `previous`, in the position `at`; the first held move there that
-  // fits but for its state hash, if any, in `outOfStep`.
-  std::vector<Candidate> completeSteps(uint64_t index, const MoveHash& previous, const Position& at,
-                                       std::optional<MoveHash>* outOfStep) const;
   Position applyStep(const Candidate& step, const Position& at) const;
   // Whether a held move of `seat` fits in the step now open at the head of the log.
   bool movedInOpenStep(Seat seat) const;
@@ -184,8 +182,76 @@ private:
   Fit fits(const Held& m, uint64_t index, const Position& at) const;
   // One move's effect on the position, in a step being applied in seat order (`base`: the position before the step).
   Position apply(const Held& m, const Position& at, const Position& base) const;
-  // Settles the log again from `index` (no further than its head): what stands before it is unchanged.
-  void settleFrom(uint64_t index);
+  // The tree of the complete steps the held moves make, under the place before index 0 (docs/KIT.md § The log). It is
+  // kept between records: a record adds the steps it completes where it lands, and only the path from there down to
+  // the start is read again. Each node holds what the moves after it, at the next index and naming it, say there, and
+  // what the log reads off its children.
+  struct Node;
+  struct Rank {
+    uint64_t weight = 0;
+    MoveHash hash;
+    Node* node = nullptr;
+    // The heavier first, then the lower hash.
+    bool operator<(const Rank& o) const { return weight != o.weight ? weight > o.weight : hash < o.hash; }
+  };
+  // How a child is ranked among its parent's: ended on its settled branch; not ended, with every seat on it; others.
+  enum Kind : uint8_t { kEnded = 0, kEverySeat = 1, kOther = 2 };
+  struct Node {
+    uint64_t index = 0; // the index of its step (none for the root)
+    Candidate step;     // empty for the root
+    Node* parent = nullptr;
+    Position after;
+    std::map<MoveHash, Node*> children;
+    uint8_t seats = 0; // its moves' seats, a bit each
+    uint64_t own = 0;  // its changes of seat: within it, and into it from the step it names
+    // The moves held at the next index that name it and fit after it:
+    uint8_t enders = 0;                           // the seats with an end move
+    std::map<Seat, uint8_t> commitments;          // the commitments of each seat, counted up to two (PL016)
+    std::map<Seat, std::set<MoveHash>> turnMoves; // each seat's moves of the turn
+    std::optional<MoveHash> outOfStep;            // the lowest hash of those that fit but for their state hash
+    // The steps of several moves formed after it (pp-specs PL018): each seat's lowest hash, and the steps reveals at
+    // the index above name, from the moves each reveal lists.
+    std::optional<MoveHash> lowest; // the step of each seat's lowest hash
+    std::set<MoveHash> named;       // the steps a reveal names, formed
+    // What the log reads off its children (docs/KIT.md § The log):
+    std::set<Rank> ranked[3]; // its children by Kind
+    Node* best = nullptr;     // the child its settled branch goes on to
+    uint64_t weight = 0;      // its own changes of seat and the most of any child's (PL011)
+    uint8_t above = 0;        // the seats on its settled branch above it
+    bool endingStands = false;
+    bool doubleStands = false;
+    bool ended = false;    // an ending or a double stands on its settled branch
+    bool inParent = false; // ranked among its parent's children: as `kind`, with `rankedWeight`
+    Kind kind = kOther;
+    uint64_t rankedWeight = 0;
+    bool stops() const { return endingStands || doubleStands; }
+  };
+  // The node a move at `index` naming `previous` goes under, if that step is in the tree.
+  Node* nodeNamed(uint64_t index, const MoveHash& previous);
+  static uint64_t childIndex(const Node& n) { return n.parent ? n.index + 1 : 0; }
+  // A move newly held: judged where it lands, and the path from there read again.
+  void place(const MoveHash& hash, const Held& m);
+  // A move held at the next index naming `p`, judged after it: what it adds there.
+  void judge(Node& p, const MoveHash& hash, const Held& m);
+  // The step of each seat's lowest hash after `p`, once every seat of the turn has a move there.
+  void formLowest(Node& p);
+  // A step after `p` that a reveal names, formed from the moves the reveal lists once each is held and fits there, and
+  // the reveal opens its own seat's commitment among them.
+  void formNamed(Node& p, const MoveHash& step);
+  Candidate candidateOf(uint64_t index, std::vector<MoveHash> hashes) const;
+  void addChild(Node& p, Candidate step);
+  void removeChild(Node& p, const MoveHash& hash);
+  // What the log reads off `n`'s children, and its rank among its parent's.
+  void read(Node& n);
+  // A node whose own moves or children changed, to be read again; then its parent, the deepest first (flush).
+  void dirty(Node* n);
+  // The moves waiting to be judged after the steps they name, then the nodes to read: kept as lists, not as calls in
+  // calls, so a long chain given newest first does not take a deep stack.
+  void flush();
+  // The tree from nothing, then the log.
+  void rebuild();
+  // The log from the tree: its steps, the lowest standing ending or double, a give-up scored, a move out of step.
+  void settle();
   // After settling: the lowest standing ending stops the match (its length in `stop_`, its position in `position_`).
   void stopAtEnding();
   // PL016: seats with two different commitments at `c` after the log's step before; a stop there if one stands.
@@ -196,15 +262,9 @@ private:
   // The turn's moves held at `k` after the log's step before it, one per seat (the lower hash), as the rules are
   // handed them.
   std::vector<HeldMove> heldFor(uint64_t k) const;
-  // The seats with a move in a complete step on any branch above the log's step at `k`.
-  std::set<Seat> seatsAbove(uint64_t k) const;
-  // The weight of each of `steps`, the complete steps at `index` after `at` (docs/KIT.md § The log): the most changes
-  // of seat along a branch of held, complete steps that starts with it, each step's moves read in seat order.
-  std::vector<uint64_t> weights(const std::vector<Candidate>& steps, uint64_t index, const Position& at) const;
-  // Where a move held at `index` after `previous` can change the log from: the index of the first move off the log on
-  // its way back to it (the fork it hangs from); the log's length when that way meets a move not held.
-  uint64_t changesFrom(uint64_t index, MoveHash previous) const;
   const Position& positionAt(uint64_t index) const { return positions_.at(index); }
+  // A move held from now on, in `moves_` and the maps that find it.
+  const Held& hold(const MoveHash& hash, Held held);
   Receipt add(const PlayerId& from, Bytes bytes, Move move);
   Roe<void> make(Action action, Bytes payload);
   // Commits to `choice` in the exchange as the log has it now (again, after the commit `lost` lost its index).
@@ -218,6 +278,8 @@ private:
   void resendLost();
   void startIfReady();
   Roe<void> mayMake() const;
+  // The records of `seat`'s person the match holds: the invitation, acceptances and moves (PL017 C7).
+  size_t recordsOf(Seat seat) const;
   Digest ownStartSecret() const { return startSecret(seed_, invitation_.nonce); }
   const Acceptance* acceptanceFor(Seat seat, const Digest& hash) const;
   bool awaitsAcceptance(const Move& start) const;
@@ -259,9 +321,31 @@ private:
   std::vector<Position> positions_; // before each index of the log, and after it: one more than the log
   Position position_;               // after the log, or where an ending stopped it
   std::optional<uint64_t> stop_;    // the log's length where an ending stopped it
+  bool stopByEnding_ = false;       // ... an ending of end moves, not a double
   std::optional<MoveHash> outOfStep_;
-  uint64_t outOfStepIndex_ = 0;
-  std::vector<Sealed> sealed_; // this device's sealed choices not finished with
+  // The tree of steps (above): its root, its nodes by index and hash, and the log's.
+  std::unique_ptr<Node> root_;
+  std::map<std::pair<uint64_t, MoveHash>, Node> nodes_;
+  std::vector<Node*> logNodes_;
+  std::vector<std::pair<Node*, MoveHash>> toJudge_;
+  std::map<std::pair<uint64_t, MoveHash>, Node*, std::greater<>> dirty_;
+  // The moves held by index and the step they name.
+  std::map<std::pair<uint64_t, MoveHash>, std::set<MoveHash>> naming_;
+  std::map<uint64_t, std::set<MoveHash>> turnNaming_; // the steps the turn's moves held at an index name
+  // The steps reveals name, by index and hash: the moves each lists (one list for a hash), and the seats with the
+  // commitment each of their reveals naming it opens; and the steps by the moves listed.
+  std::map<std::pair<uint64_t, MoveHash>, std::vector<MoveHash>> stepLists_;
+  std::map<std::pair<uint64_t, MoveHash>, std::set<std::pair<Seat, Digest>>> stepOpeners_;
+  std::map<std::pair<uint64_t, MoveHash>, std::set<MoveHash>> listing_;
+  // The reveals held by index, seat and the commitment each opens.
+  std::map<std::tuple<uint64_t, Seat, Digest>, std::set<MoveHash>> revealsOpening_;
+  // The state hashes those reveals carry: they differ only in it and in the step they name (stopAtDouble).
+  std::map<std::tuple<uint64_t, Seat, Digest>, std::set<StateHash>> revealStates_;
+  std::map<Digest, std::set<MoveHash>> startsNaming_; // the starts held by the acceptances they name
+  std::map<Seat, size_t> movesOf_;                    // the moves held of each seat
+  mutable uint64_t stepsApplied_ = 0;                 // each a call into the rules: the work of settling, for the tests
+  uint64_t stepsTried_ = 0;                           // each a step of several moves hashed, formed or not: the same
+  std::vector<Sealed> sealed_;                        // this device's sealed choices not finished with
   std::vector<RevealedOn> revealedOn_;
   std::vector<Bytes> outbox_;
   bool barred_ = false;

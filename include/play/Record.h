@@ -37,9 +37,8 @@ inline constexpr size_t kPlayerIdBytes = 128;
 inline constexpr size_t kPayloadBytes = 1024;
 inline constexpr size_t kSecretBytes = 32;
 inline constexpr size_t kSealedBytes = kPayloadBytes - kSecretBytes;
-// What a match holds besides its log (docs/FORMAT.md § Limits): a move more than this past the log's head is refused for
-// now (the carrier brings it again), and so is one past this many held of one seat at one index; an acceptance past
-// this many of one seat is refused.
+// No longer limits (pp-specs PL018): a match holds every record of a person up to kPerPerson. They stay so that code
+// naming them builds, and go at the next major.
 inline constexpr uint64_t kAheadOfLog = 64;
 inline constexpr size_t kHeldPerSeat = 4;
 // What a device keeps to go on (docs/KIT.md § What a product keeps): at most this many sealed choices, move hashes of
@@ -58,9 +57,9 @@ inline constexpr uint64_t kAsidePerSeat = 16;
 // whose turn has had this many ends there, scored as an ending; every game's rules end it before.
 inline constexpr uint64_t kTurnSteps = kMatchIndices - kMaxPlayers * (kAsidePerSeat + 1);
 static_assert(kTurnSteps == 376);
-// The most records of one person a carrier takes in one match (PL017 C7): 4 moves and 4 end moves at each index, the
-// most a match holds of one seat there, over the longest match. A device makes no more than this of its own.
-inline constexpr size_t kPerPerson = 2 * kHeldPerSeat * kMatchIndices;
+// The most records of one person a carrier takes in one match (PL017 C7), and so the most a match holds of one person
+// (PL018): about eight records at each index of the longest match. A device makes no more than this of its own.
+inline constexpr size_t kPerPerson = 4096;
 } // namespace limit
 
 enum class Action : uint8_t {
@@ -99,6 +98,9 @@ struct Move {
   StateHash state; // the state the move is made in
   Action action = Action::Play;
   Bytes payload;
+  // A reveal after index 0: the hashes of the moves of the step it names, in seat order, whose step hash is
+  // `previous` (docs/FORMAT.md § Move). Empty for every other move.
+  std::vector<MoveHash> step;
   bool operator==(const Move&) const = default;
 };
 

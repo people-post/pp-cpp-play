@@ -161,13 +161,61 @@ TEST(Match, AMoveFromSomeoneButItsSeatsPersonIsRefused) {
 
 TEST(Match, OnlyTheAcceptanceTheStartNamesCounts) {
   Table t = aStartedMatch();
-  // Bob accepts again after seeing Alice's secret in the start: refused.
+  // Bob accepts again after seeing Alice's secret in the start: held like any record (pp-specs PL018), and nothing
+  // changes, since the start names the first.
   Counting other{200};
   Acceptance again;
   again.match = matchOf(t, 0).id();
   again.seat = 1;
   other.fill(again.secret);
-  EXPECT_EQ(matchOf(t, 0).receive(kBob, *encode(again)), Receipt::Refused);
+  const Bytes later = *encode(again);
+  Match& alice = matchOf(t, 0);
+  const auto length = alice.length();
+  const Bytes state = alice.state();
+  EXPECT_EQ(alice.receive(kBob, later), Receipt::Taken);
+  EXPECT_EQ(alice.receive(kBob, later), Receipt::Duplicate);
+  EXPECT_EQ(alice.length(), length);
+  EXPECT_EQ(alice.state(), state);
+  EXPECT_TRUE(MatchProbe::settlesAsFromZero(alice));
+}
+
+TEST(Match, DevicesHoldTheSameAcceptancesWhenTheyCameAndSettleTheSameOnTwoStarts) {
+  // A second start naming another acceptance of Bob's: a device that had that acceptance before the first start and
+  // one that had it after hold the same, and settle the same, in every order.
+  Table t = aStartedMatch();
+  Counting other{200};
+  Acceptance again;
+  again.match = matchOf(t, 0).id();
+  again.seat = 1;
+  other.fill(again.secret);
+  const Bytes later = *encode(again);
+  auto inviter = Match::open(t.invitation, kAlice, t.rules, kAlice, testing::seedOf(kAlice));
+  ASSERT_TRUE(inviter);
+  ASSERT_EQ(inviter->receive(kBob, later), Receipt::Taken);
+  const auto made = inviter->takeOutbox();
+  ASSERT_FALSE(made.empty()) << "the inviter's device starts on the acceptance it holds";
+  std::vector<std::pair<PlayerId, Bytes>> records;
+  for (const auto& [from, bytes] : t.sent)
+    if (!std::holds_alternative<Invitation>(*decode(bytes)))
+      records.emplace_back(from, bytes);
+  records.emplace_back(kBob, later);
+  records.emplace_back(kAlice, made.front());
+  std::sort(records.begin(), records.end());
+  std::optional<MoveHash> first;
+  size_t orders = 0;
+  do {
+    auto m = Match::open(t.invitation, kAlice, t.rules, kBob, testing::seedOf(kBob));
+    ASSERT_TRUE(m);
+    for (const auto& [from, bytes] : records)
+      EXPECT_NE(m->receive(from, bytes), Receipt::Refused) << "order " << orders;
+    ASSERT_GE(m->length(), 1u);
+    if (!first)
+      first = MatchProbe::logAt(*m, 0);
+    EXPECT_EQ(MatchProbe::logAt(*m, 0), *first) << "order " << orders;
+    EXPECT_TRUE(MatchProbe::settlesAsFromZero(*m));
+    ++orders;
+  } while (std::next_permutation(records.begin(), records.end()));
+  EXPECT_GE(orders, 6u);
 }
 
 // Bob's two devices play different moves at one index; `bobs` hands back both moves' bytes, lower hash first.
@@ -324,21 +372,21 @@ Match aDeviceOf(const Table& t, const PlayerId& person) {
   return std::move(*m);
 }
 
-TEST(Match, OneSeatsMovesHeldAtOneIndexAreBounded) {
+TEST(Match, EveryMoveOfASeatAtOneIndexIsHeld) {
+  // The mover's person on seven devices, each playing another column at the same index: a device holds every one
+  // (pp-specs PL018), and one stands.
   Table t = testing::aStartedMatch(std::make_shared<games::FourInARow>());
   const Seat seat = matchOf(t, 0).turn().seats.at(0);
   const PlayerId person = matchOf(t, 0).invitation().players[seat];
   Match& other = matchOf(t, seat == matchOf(t, 0).self() ? 1 : 0);
-  // The mover's person on one device more than the limit, each playing another column at the same index.
   std::vector<Bytes> moves;
-  for (uint8_t column = 0; column <= limit::kHeldPerSeat; ++column) {
+  for (uint8_t column = 0; column < 7; ++column) {
     Match device = aDeviceOf(t, person);
     ASSERT_TRUE(device.play(std::span(&column, 1)));
     moves.push_back(device.takeOutbox().back());
   }
-  for (size_t i = 0; i < limit::kHeldPerSeat; ++i)
+  for (size_t i = 0; i < moves.size(); ++i)
     EXPECT_NE(other.receive(person, moves[i]), Receipt::Refused) << "move " << i;
-  EXPECT_EQ(other.receive(person, moves.back()), Receipt::Refused);
   EXPECT_EQ(other.receive(person, moves.front()), Receipt::Duplicate);
   EXPECT_EQ(other.length(), matchOf(t, seat == matchOf(t, 0).self() ? 0 : 1).length() + 1);
 }
@@ -356,11 +404,10 @@ std::vector<std::pair<MoveHash, Bytes>> playsOf(const Table& t, const PlayerId& 
   return plays;
 }
 
-TEST(Match, MovesPastTheLimitDoNotPushOutAMoveTheOtherSeatBuiltOn) {
+TEST(Match, MoreMovesAtAnIndexDoNotPushOutAMoveTheOtherSeatBuiltOn) {
   // A seat plays, the other seat builds on it, and the seat then makes four more moves at that index, each with a
-  // lower hash. The move built on stays: past the limit a move is refused, never put in place of one held. (A rule
-  // holding the lowest hashes, whatever their order, would push it out here and undo the other seat's move:
-  // docs/KIT.md § Open.)
+  // lower hash. The move built on stays: nothing held is pushed out (pp-specs PL018), and the branch both seats played
+  // on outweighs any move of one (PL011).
   Table t = testing::aStartedMatch(std::make_shared<games::FourInARow>());
   const Seat seat = matchOf(t, 0).turn().seats.at(0);
   const size_t moverAt = seat == matchOf(t, 0).self() ? 0 : 1;
@@ -373,16 +420,16 @@ TEST(Match, MovesPastTheLimitDoNotPushOutAMoveTheOtherSeatBuiltOn) {
   const uint8_t three = 3;
   ASSERT_TRUE(other.play(std::span(&three, 1)));
   ASSERT_EQ(other.length(), k + 2);
-  for (size_t i = 0; i < limit::kHeldPerSeat; ++i)
+  for (size_t i = 0; i < 4; ++i)
     (void)other.receive(person, plays[i].second);
   EXPECT_EQ(MatchProbe::logAt(other, k), played.first);
   EXPECT_EQ(other.length(), k + 2) << "the other seat's move stands";
 }
 
-TEST(Match, AMoveRefusedPastTheLimitStaysRefusedThoughItWasBuiltOn) {
-  // Known limit (docs/FORMAT.md § Limits, KIT.md § Open). The same five moves of one seat at one index, and an answer
-  // of the other person's to the highest. A device that had that move first holds it and its answer; one that had the
-  // other four first refuses it, again when given it again after the answer, so the two settle differently.
+TEST(Match, DevicesGivenTheSameMovesInAnyOrderSettleTheSame) {
+  // Seven moves of one seat at one index, and an answer of the other person's to the highest hash. A device that had
+  // that move first and one that had the other six first hold the same and settle the same, on the answered move
+  // (pp-specs PL018).
   Table t = testing::aStartedMatch(std::make_shared<games::FourInARow>());
   const Seat seat = matchOf(t, 0).turn().seats.at(0);
   const PlayerId person = matchOf(t, 0).invitation().players[seat];
@@ -396,52 +443,105 @@ TEST(Match, AMoveRefusedPastTheLimitStaysRefusedThoughItWasBuiltOn) {
   ASSERT_TRUE(first.play(std::span(&three, 1)));
   const Bytes answer = first.takeOutbox().back();
   Match late = aDeviceOf(t, otherPerson);
-  for (size_t i = 0; i < limit::kHeldPerSeat; ++i)
+  for (size_t i = 0; i + 1 < plays.size(); ++i)
     ASSERT_NE(late.receive(person, plays[i].second), Receipt::Refused);
-  EXPECT_EQ(late.receive(person, played.second), Receipt::Refused);
-  (void)late.receive(otherPerson, answer);
-  EXPECT_EQ(late.receive(person, played.second), Receipt::Refused) << "given again, after its answer";
-  for (size_t i = 0; i < limit::kHeldPerSeat; ++i)
+  EXPECT_EQ(late.receive(person, played.second), Receipt::Kept);
+  EXPECT_EQ(late.receive(otherPerson, answer), Receipt::Taken);
+  for (size_t i = 0; i + 1 < plays.size(); ++i)
     (void)first.receive(person, plays[i].second);
-  EXPECT_EQ(MatchProbe::logAt(first, k), played.first);
-  EXPECT_EQ(first.length(), k + 2);
-  EXPECT_NE(MatchProbe::logAt(late, k), played.first);
-  EXPECT_EQ(late.length(), k + 1) << "the two devices settle differently";
+  for (const Match* m : {&first, &late}) {
+    EXPECT_EQ(MatchProbe::logAt(*m, k), played.first);
+    EXPECT_EQ(m->length(), k + 2);
+  }
 }
 
-TEST(Match, AMoveTooFarPastTheLogOrFromSomeoneNotPlayingIsRefused) {
+TEST(Match, AMovePastTheLongestMatchOrFromSomeoneNotPlayingIsRefused) {
+  // A move is held whatever its index past the log (pp-specs PL018), up to the last index a match has (PL017).
   Table t = aStartedMatch();
   Match& alice = matchOf(t, 0);
   Move far;
   far.match = alice.id();
   far.seat = 1;
   far.action = Action::GiveUp;
-  far.index = alice.length() + limit::kAheadOfLog;
-  EXPECT_EQ(alice.receive(kBob, *encode(far)), Receipt::Held);
-  far.index += 1;
+  for (const uint64_t index :
+       {uint64_t{alice.length() + 64}, uint64_t{alice.length() + 65}, limit::kMatchIndices - 1}) {
+    far.index = index;
+    EXPECT_EQ(alice.receive(kBob, *encode(far)), Receipt::Held) << index;
+  }
+  far.index = limit::kMatchIndices;
   EXPECT_EQ(alice.receive(kBob, *encode(far)), Receipt::Refused);
   // Someone who is not playing (watching the conversation the match is carried in) is refused at any index.
   far.index = alice.length() + 1;
   EXPECT_EQ(alice.receive(PlayerId{"carol"}, *encode(far)), Receipt::Refused);
 }
 
-TEST(Match, OneSeatsAcceptancesHeldAreBounded) {
+TEST(Match, APersonsRecordsAreHeldUpToTheCarriersBound) {
+  // At most limit::kPerPerson records of one person in one match, of every kind (pp-specs PL017 C7, PL018): past it a
+  // device refuses the rest, as a carrier that keeps C7 never gives them. Bob has his acceptance held already.
+  Table t = aStartedMatch();
+  Match& alice = matchOf(t, 0);
+  Move m;
+  m.match = alice.id();
+  m.seat = 1;
+  m.action = Action::GiveUp;
+  m.index = alice.length() + 1;
+  std::vector<Bytes> sent;
+  for (size_t i = 1; i < limit::kPerPerson; ++i) {
+    m.state.bytes[0] = static_cast<uint8_t>(i);
+    m.state.bytes[1] = static_cast<uint8_t>(i >> 8);
+    sent.push_back(*encode(m));
+    ASSERT_EQ(alice.receive(kBob, sent.back()), Receipt::Held) << i;
+  }
+  m.state.bytes[2] = 1;
+  EXPECT_EQ(alice.receive(kBob, *encode(m)), Receipt::Refused) << "past the bound";
+  EXPECT_EQ(alice.receive(kBob, sent.front()), Receipt::Duplicate) << "one held already";
+}
+
+TEST(Match, EveryAcceptanceOfASeatIsHeld) {
   auto rules = std::make_shared<CountToTen>();
   Counting random{1};
   auto alice = Match::invite(rules, {kAlice, kBob}, kAlice, {}, testing::seedOf(kAlice), random);
   ASSERT_TRUE(alice);
   const Bytes invitation = alice->takeOutbox().front();
-  // One of Bob's devices holds the acceptances of his others: it never starts the match, so all would be held. A
-  // person's devices make one acceptance; these differ, as if each had another seed.
+  // One of Bob's devices holds the acceptances of his others: it never starts the match, so all are held (pp-specs
+  // PL018). A person's devices make one acceptance; these differ, as if each had another seed.
   auto holder = Match::open(invitation, kAlice, rules, kBob, testing::seedOf(kBob));
   ASSERT_TRUE(holder);
-  for (size_t i = 0; i <= limit::kHeldPerSeat; ++i) {
+  for (size_t i = 0; i < 6; ++i) {
     auto device = Match::open(invitation, kAlice, rules, kBob, testing::seedOf(kBob, static_cast<uint8_t>(10 + i)));
     ASSERT_TRUE(device->accept());
-    EXPECT_EQ(holder->receive(kBob, device->takeOutbox().front()),
-              i < limit::kHeldPerSeat ? Receipt::Taken : Receipt::Refused)
-        << "acceptance " << i;
+    EXPECT_EQ(holder->receive(kBob, device->takeOutbox().front()), Receipt::Taken) << "acceptance " << i;
   }
+}
+
+TEST(Match, AnAcceptanceCountsInItsPersonsRecords) {
+  // Acceptances are held like any record of their person, inside the person's 4096 (pp-specs PL018, PL019): with
+  // Bob at his bound, a further acceptance of his is refused like a further move.
+  Table t = aStartedMatch();
+  Match& alice = matchOf(t, 0);
+  const auto acceptance = [&](uint8_t v) {
+    Acceptance a;
+    a.match = alice.id();
+    a.seat = 1;
+    a.secret.fill(v);
+    return *encode(a);
+  };
+  Move ahead;
+  ahead.match = alice.id();
+  ahead.index = 300;
+  ahead.previous.bytes.fill(7);
+  ahead.seat = 1;
+  ahead.action = Action::Play;
+  // Bob's acceptance, his moves far ahead, and one more acceptance make 4096.
+  for (size_t i = 0; i + 2 < limit::kPerPerson; ++i) {
+    ahead.payload = {static_cast<uint8_t>(i >> 8), static_cast<uint8_t>(i)};
+    ASSERT_EQ(alice.receive(kBob, *encode(ahead)), Receipt::Held) << i;
+  }
+  EXPECT_EQ(alice.receive(kBob, acceptance(1)), Receipt::Taken);
+  EXPECT_EQ(alice.receive(kBob, acceptance(2)), Receipt::Refused);
+  ahead.payload = {0xff, 0xff};
+  EXPECT_EQ(alice.receive(kBob, *encode(ahead)), Receipt::Refused);
+  EXPECT_EQ(alice.receive(kBob, acceptance(1)), Receipt::Duplicate) << "one held is still known";
 }
 
 TEST(Match, AStartBeforeTheAcceptanceItNamesIsHeld) {
