@@ -415,7 +415,8 @@ TEST(Match, AMovePastTheLongestMatchOrFromSomeoneNotPlayingIsRefused) {
   far.match = alice.id();
   far.seat = 1;
   far.action = Action::GiveUp;
-  for (const uint64_t index : {alice.length() + 64, alice.length() + 65, limit::kMatchIndices - 1}) {
+  for (const uint64_t index :
+       {uint64_t{alice.length() + 64}, uint64_t{alice.length() + 65}, limit::kMatchIndices - 1}) {
     far.index = index;
     EXPECT_EQ(alice.receive(kBob, *encode(far)), Receipt::Held) << index;
   }
