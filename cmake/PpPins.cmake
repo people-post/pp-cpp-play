@@ -5,5 +5,5 @@
 include(PpFetchPin)
 
 #      repo           tag             used by
-pp_pin(pp-cpp-common  TAG v1.14.1)    # Error / Roe, the binary wire profile (Serialize.hpp), pp_fuzz_target
-pp_pin(pp-cpp-crypto  TAG v2.2.0)     # SHA-256 (crypto/Sha256.h, v2.2.0 or newer)
+pp_pin(pp-cpp-common  TAG v1.17.0)    # Error / Roe, the binary wire profile (Serialize.hpp), pp_fuzz_target
+pp_pin(pp-cpp-crypto  TAG v2.5.0)     # SHA-256 (crypto/Sha256.h, v2.2.0 or newer)
