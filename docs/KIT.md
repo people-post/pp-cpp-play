@@ -1,7 +1,7 @@
 # How the kit holds a match
 
 What every player's device does with a match's records, so that all of them hold the same log and the same state
-(pp-specs `programs/play` PL004–PL007, PL010–PL012, PL014–PL018). The bytes are in [FORMAT.md](FORMAT.md); this is
+(pp-specs `programs/play` PL004–PL007, PL010–PL012, PL014–PL019). The bytes are in [FORMAT.md](FORMAT.md); this is
 what is done with them.
 
 ## The parts
