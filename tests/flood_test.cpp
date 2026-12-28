@@ -5,6 +5,8 @@
 #include "play/Hash.h"
 #include "play/Match.h"
 #include "play/Record.h"
+#include "fork.h"
+#include "games.h"
 #include "people.h"
 #include "probe.h"
 
@@ -259,6 +261,66 @@ TEST(Flood, SealedRoundsCostAStepTriedPerCommitmentWhateverTheRevealsName) {
       EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
     }
   }
+}
+
+// High card, counting the moves it is asked about.
+class CountedHighCard final : public Rules {
+public:
+  std::string_view game() const override { return base_.game(); }
+  uint32_t version() const override { return 1; }
+  size_t maxStateBytes() const override { return base_.maxStateBytes(); }
+  Roe<Bytes> start(size_t n, std::span<const uint8_t> o, const Digest& c) const override {
+    return base_.start(n, o, c);
+  }
+  Turn turn(std::span<const uint8_t> s) const override { return base_.turn(s); }
+  Roe<Bytes> play(std::span<const uint8_t> s, Seat seat, std::span<const uint8_t> m) const override {
+    ++plays;
+    return base_.play(s, seat, m);
+  }
+  std::optional<Outcome> outcome(std::span<const uint8_t> s) const override { return base_.outcome(s); }
+  mutable uint64_t plays = 0;
+
+private:
+  testing::HighCard base_;
+};
+
+TEST(Flood, AtADoubleTheOtherSeatsRevealsCostAStepOfTheRulesEach) {
+  // Alice doubles in a round of high card, and Bob sends as many copies of his reveal as he may, each with another
+  // state hash, so none fits. Where the double stands, the kit hands the rules the others' reveals that fit: it asks
+  // about one of each seat's, not each copy at each record.
+  constexpr size_t n = limit::kPerPerson - 8;
+  auto rules = std::make_shared<CountedHighCard>();
+  testing::Fork f(rules);
+  const uint8_t a = 3, b = 7;
+  ASSERT_TRUE(f.a1->commit(std::span(&a, 1)));
+  const size_t ca = f.take(*f.a1, testing::kAlice);
+  f.giveOne(*f.b1, ca);
+  ASSERT_TRUE(f.b1->commit(std::span(&b, 1)));
+  f.giveOne(*f.a1, f.take(*f.b1, testing::kBob));
+  ASSERT_TRUE(f.b1->reveal());
+  const size_t rb = f.take(*f.b1, testing::kBob);
+  Match& m = *f.a2;
+  f.give(m, 0);
+  Move second = std::get<Move>(*decode(f.sent[ca].second));
+  second.payload.assign(32, 4);
+  m.receive(testing::kAlice, *encode(second));
+  const std::optional<Outcome> doubled = m.outcome();
+  ASSERT_EQ(doubled, (Outcome{Outcome::Kind::GaveUp, {0}}));
+  const Move reveal = std::get<Move>(*decode(f.sent[rb].second));
+  const uint64_t before = rules->plays;
+  for (size_t k = 0; k < n; ++k) {
+    Move copy = reveal;
+    copy.state.bytes[0] = static_cast<uint8_t>(k >> 8);
+    copy.state.bytes[1] = static_cast<uint8_t>(k);
+    copy.state.bytes[2] = 0xaa;
+    m.receive(testing::kBob, *encode(copy));
+  }
+  const uint64_t plays = rules->plays - before;
+  std::fprintf(stderr, "%zu reveals that do not fit at a double: %llu moves asked of the rules\n", n,
+               static_cast<unsigned long long>(plays));
+  EXPECT_LE(plays, 4 * n);
+  EXPECT_EQ(m.outcome(), doubled);
+  EXPECT_TRUE(MatchProbe::settlesAsFromZero(m));
 }
 
 } // namespace

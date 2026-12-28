@@ -8,17 +8,19 @@
 //   0xb9–0xc7   the carrier: the records of one seat ((byte − 0xb9) / 5) reach one device ((byte − 0xb9) % 5)
 //   0xc8–0xcc   the carrier: every record sent so far reaches every device
 //   0xcd–0xd1   device byte − 0xcd dies and is opened again from what its product kept
-//   0xd2–0xd6   seat 1's person, not following the kit, sends a second commitment for the step its latest commitment
-//               is in, and a reveal that opens it, naming the step of commitments another seat's latest reveal names
+//   0xd2–0xd6   a seat's person (seat byte − 0xd2, then i and i + 1, modulo 3), not following the kit, sends a second
+//               commitment for the step its latest commitment is in, and a reveal that opens it, naming the step of
+//               commitments another seat's latest reveal names; at 0xd5 and 0xd6 also a reveal that opens nothing,
+//               naming the step of the second commitment and the others' lowest
 //   else        nothing
 //
 // Checked: PL014's sentence on every device at every record it takes: once an ending of end moves stands, records of
 // one seat alone leave the match with no outcome only onto a log on which every seat has a move from where it leaves
 // the old one (PL018: an ended step gives way only to a branch every seat played on). At the end, every device given
 // every record again until a pass brings nothing new, the devices agree, two fresh devices given the records in order
-// and in reverse agree with them, and each settles as from index 0. And the reveals seat 1 sent that open its second
-// commitments take away no step of commitments a reveal of the kit names, unless two seats or more have several
-// commitments their own reveals open there (pp-specs PL018: then none of them is formed but the lowest).
+// and in reverse agree with them, and each settles as from index 0. And the reveals sent not following the kit take
+// away no step of commitments a reveal of the kit names, unless two seats or more have several commitments their own
+// reveals open there (pp-specs PL018: then none of them is formed but the lowest).
 //
 // MATCH3_STATS=1 in the environment prints counts at exit; MATCH3_TRACE=1 traces every record.
 
@@ -236,7 +238,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   }
 
   std::vector<Sent> sent;
-  std::set<size_t> forged;          // the reveals seat 1 sent not following the kit, by place in `sent`
+  std::set<size_t> forged;          // the reveals sent not following the kit, by place in `sent`
   std::vector<bool> seen[kDevices]; // which records each device was given
   // Per device: while an ending stands, the seats whose records it has taken since.
   std::optional<std::set<Seat>> since[kDevices];
@@ -369,18 +371,21 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       restart(byte - 0xcd);
     } else if (byte < 0xd7) {
       collect();
+      const size_t kind = byte - 0xd2;
+      const Seat seat = static_cast<Seat>(kind < 3 ? kind : (i + kind - 3) % 3);
+      const size_t from = seat == 0 ? 0 : seat == 1 ? 2 : 3; // a device of the seat's person
       std::optional<Move> commit;
       for (size_t k = sent.size(); k-- > 0 && !commit;) {
         const auto record = decode(sent[k].record);
         if (record && std::holds_alternative<Move>(*record) && std::get<Move>(*record).action == Action::Commit &&
-            std::get<Move>(*record).seat == 1)
+            std::get<Move>(*record).seat == seat)
           commit = std::get<Move>(*record);
       }
       std::optional<Move> named;
       for (size_t k = sent.size(); commit && k-- > 0 && !named;) {
         const auto record = decode(sent[k].record);
         if (record && std::holds_alternative<Move>(*record) && std::get<Move>(*record).action == Action::Reveal &&
-            std::get<Move>(*record).index == commit->index + 1 && std::get<Move>(*record).seat != 1)
+            std::get<Move>(*record).index == commit->index + 1 && std::get<Move>(*record).seat != seat)
           named = std::get<Move>(*record);
       }
       if (named) {
@@ -389,16 +394,39 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         secret[1] = byte;
         secret[2] = static_cast<uint8_t>(i);
         const uint8_t choice = byte % 3 + 1;
-        const Digest value = commitmentFor(devices[0]->id(), commit->index, 1, secret, choice);
+        const Digest value = commitmentFor(devices[0]->id(), commit->index, seat, secret, choice);
         Move second = *commit;
         second.payload.assign(value.begin(), value.end());
         Move reveal = *named;
-        reveal.seat = 1;
+        reveal.seat = seat;
         reveal.payload.assign(secret.begin(), secret.end());
         reveal.payload.push_back(choice);
-        sent.push_back({2, *encode(second)});
-        sent.push_back({2, *encode(reveal)});
+        const Bytes secondBytes = *encode(second);
+        sent.push_back({from, secondBytes});
+        sent.push_back({from, *encode(reveal)});
         forged.insert(sent.size() - 1);
+        if (kind >= 3) {
+          // The step of the second commitment and each other seat's lowest naming the same step.
+          std::optional<MoveHash> lowest[3];
+          for (const Sent& x : sent) {
+            const auto record = decode(x.record);
+            if (!record || !std::holds_alternative<Move>(*record))
+              continue;
+            const Move& m = std::get<Move>(*record);
+            const MoveHash h = moveHashOf(x.record);
+            if (m.action == Action::Commit && m.index == commit->index && m.previous == commit->previous &&
+                m.seat < 3 && m.seat != seat && (!lowest[m.seat] || h < *lowest[m.seat]))
+              lowest[m.seat] = h;
+          }
+          lowest[seat] = moveHashOf(secondBytes);
+          if (lowest[0] && lowest[1] && lowest[2]) {
+            Move nothing = reveal;
+            nothing.previous = stepHashOf(std::vector<MoveHash>{*lowest[0], *lowest[1], *lowest[2]});
+            nothing.payload[3] ^= 0x5a; // opens nothing
+            sent.push_back({from, *encode(nothing)});
+            forged.insert(sent.size() - 1);
+          }
+        }
       }
     }
     collect();
@@ -481,10 +509,20 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       const Move& m = std::get<Move>(*record);
       if (m.action != Action::Reveal || m.index < 2)
         continue;
-      const auto before = MatchProbe::stepBefore(*without, m.index - 1, m.previous);
-      if (before && !MatchProbe::holdsStep(*devices[0], m.index - 1, m.previous) &&
-          !MatchProbe::ambiguousAfter(*devices[0], m.index - 2, *before))
-        fail(10); // a reveal of seat 1's took away a step of commitments the kit revealed on
+      // The step it names, if held without them, and the lowest step under it they took away: the step under that
+      // must have two seats or more with several commitments their reveals open.
+      uint64_t index = m.index - 1;
+      MoveHash step = m.previous;
+      if (!MatchProbe::holdsStep(*without, index, step) || MatchProbe::holdsStep(*devices[0], index, step))
+        continue;
+      std::optional<MoveHash> under = MatchProbe::stepBefore(*without, index, step);
+      while (index > 1 && under && !MatchProbe::holdsStep(*devices[0], index - 1, *under)) {
+        --index;
+        step = *under;
+        under = MatchProbe::stepBefore(*without, index, step);
+      }
+      if (!under || !MatchProbe::ambiguousAfter(*devices[0], index - 1, *under))
+        fail(10); // a reveal not following the kit took away a step of commitments the kit revealed on
     }
   }
   return 0;

@@ -49,6 +49,13 @@ struct MatchProbe {
       return std::nullopt;
     return it->second.parent->parent ? it->second.parent->step.hash : MoveHash{m.id().bytes};
   }
+  // The state hash a move above the step `hash` at `index` carries, if the tree holds that step.
+  static std::optional<StateHash> stateHashAbove(const Match& m, uint64_t index, const MoveHash& hash) {
+    const auto it = m.nodes_.find({index, hash});
+    if (it == m.nodes_.end())
+      return std::nullopt;
+    return m.stateHash(index + 1, it->second.after);
+  }
   // Whether two seats or more have several commitments their reveals open after the step `hash` at `index`.
   static bool ambiguousAfter(const Match& m, uint64_t index, const MoveHash& hash) {
     const auto it = m.nodes_.find({index, hash});

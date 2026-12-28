@@ -342,6 +342,10 @@ private:
   std::map<std::pair<uint64_t, Digest>, std::set<MoveHash>> commitmentsAt_;
   std::set<std::pair<uint64_t, MoveHash>> namedByReveal_;
   std::map<std::tuple<uint64_t, Seat, Digest>, std::set<MoveHash>> revealsOpening_;
+  // The state hashes those reveals carry: they differ only in it and in the step they name (stopAtDouble).
+  std::map<std::tuple<uint64_t, Seat, Digest>, std::set<StateHash>> revealStates_;
+  // The steps of commitments tried (Node::tuples), by index and hash: a commitment in each, to find where it was tried.
+  std::map<std::pair<uint64_t, MoveHash>, MoveHash> tried_;
   std::map<Digest, std::set<MoveHash>> startsNaming_;
   std::map<Seat, size_t> movesOf_;    // the moves held of each seat
   mutable uint64_t stepsApplied_ = 0; // each a call into the rules: the work of settling, for the tests

@@ -416,12 +416,14 @@ void Match::place(const MoveHash& hash, const Held& m) {
   if (Node* p = nodeNamed(m.move.index, m.move.previous))
     judge(*p, hash, m);
   // A reveal opens a commitment of its seat: where that commitment is held and fits, it can be in a step of
-  // commitments, and the step the reveal names is formed if one of them is it (pp-specs PL018).
+  // commitments; and the step the reveal names is formed if it was tried, whatever the reveal opens (pp-specs PL018).
   if (m.move.action == Action::Reveal && m.move.index >= 2 && m.move.payload.size() >= limit::kSecretBytes) {
     const uint64_t c = m.move.index - 1;
     const Digest opens = commitmentOf(id_, c, m.move.seat, digestFrom(m.move.payload),
                                       std::span(m.move.payload).subspan(limit::kSecretBytes));
-    if (const auto held = commitmentsAt_.find({c, opens}); held != commitmentsAt_.end()) {
+    // Only the first reveal of a commitment opens it: the commitments held after are opened as they are judged.
+    const bool first = revealsOpening_.at({m.move.index, m.move.seat, opens}).size() == 1;
+    if (const auto held = commitmentsAt_.find({c, opens}); first && held != commitmentsAt_.end()) {
       for (const MoveHash& h : held->second) {
         const Move& commit = moves_.at(c).at(h).move;
         Node* p = commit.seat == m.move.seat ? nodeNamed(c, commit.previous) : nullptr;
@@ -431,8 +433,13 @@ void Match::place(const MoveHash& hash, const Held& m) {
         if (by == p->commitsBy.end() || !by->second.contains(h))
           continue;
         openCommit(*p, commit.seat, h);
-        if (!p->ambiguous && p->tuples.contains(m.move.previous))
-          formNamed(*p, m.move.previous);
+        dirty(p);
+      }
+    }
+    if (const auto t = tried_.find({c, m.move.previous}); t != tried_.end()) {
+      Node* p = nodeNamed(c, moves_.at(c).at(t->second).move.previous);
+      if (p && !p->ambiguous && p->tuples.contains(m.move.previous)) {
+        formNamed(*p, m.move.previous);
         dirty(p);
       }
     }
@@ -552,6 +559,7 @@ void Match::openCommit(Node& p, Seat seat, const MoveHash& hash) {
   for (std::vector<MoveHash>& step : steps) {
     ++stepsTried_;
     const MoveHash h = stepHashOf(step);
+    tried_.emplace(std::pair{i, h}, step.front());
     p.tuples.emplace(h, std::move(step));
     if (namedByReveal_.contains({i + 1, h}))
       formNamed(p, h);
@@ -689,6 +697,7 @@ void Match::rebuild() {
   log_.clear();
   toJudge_.clear();
   dirty_.clear();
+  tried_.clear();
   root_ = std::make_unique<Node>();
   if (const auto start = naming_.find({0, MoveHash{id_.bytes}}); start != naming_.end())
     for (const MoveHash& h : start->second)
@@ -797,19 +806,26 @@ bool Match::stopAtDouble(uint64_t c) {
     } else {
       stop = k;
       // The others' reveals held at k, whichever step of commitments they name: their commitments are the same bytes.
+      // The reveals that open one commitment carry the same secret and choice, so they differ, where they fit, only
+      // in the state hash: one is tried, and the others by their state hashes.
       const Position& at = positions_[k];
       if (at.exchange) {
+        std::optional<StateHash> expected;
         for (const auto& [s, value] : at.exchange->commitments) {
           const auto reveals = revealsOpening_.find({k, s, value});
           if (doubled.contains(s) || reveals == revealsOpening_.end())
             continue;
-          for (const MoveHash& h : reveals->second) {
-            const Held& m = moves_.at(k).at(h);
-            if (fits(m, k, at) == Fit::Yes) {
-              hands.push_back(HeldMove{s, m.move.action, m.move.payload});
-              break;
-            }
+          const Held& m = moves_.at(k).at(*reveals->second.begin());
+          const Fit fit = fits(m, k, at);
+          if (fit == Fit::OutOfStep) {
+            if (!expected)
+              expected = stateHash(k, at);
+            if (!revealStates_.at({k, s, value}).contains(*expected))
+              continue;
+          } else if (fit != Fit::Yes) {
+            continue;
           }
+          hands.push_back(HeldMove{s, m.move.action, m.move.payload});
         }
       }
     }
@@ -863,10 +879,11 @@ const Match::Held& Match::hold(const MoveHash& hash, Held held) {
     commitmentsAt_[{mv.index, digestFrom(mv.payload)}].insert(hash);
   if (mv.action == Action::Reveal && mv.index > 0 && mv.payload.size() >= limit::kSecretBytes) {
     namedByReveal_.emplace(mv.index, mv.previous);
-    revealsOpening_[{mv.index, mv.seat,
-                     commitmentOf(id_, mv.index - 1, mv.seat, digestFrom(mv.payload),
-                                  std::span(mv.payload).subspan(limit::kSecretBytes))}]
-        .insert(hash);
+    const std::tuple key{mv.index, mv.seat,
+                         commitmentOf(id_, mv.index - 1, mv.seat, digestFrom(mv.payload),
+                                      std::span(mv.payload).subspan(limit::kSecretBytes))};
+    revealsOpening_[key].insert(hash);
+    revealStates_[key].insert(mv.state);
   }
   if (mv.index == 0 && mv.action == Action::Reveal)
     for (size_t at = 32; at + 32 <= mv.payload.size(); at += 32)
@@ -1376,6 +1393,7 @@ void Match::bar() {
   turnNaming_.clear();
   namedByReveal_.clear();
   revealsOpening_.clear();
+  revealStates_.clear();
   startsNaming_.clear();
   movesOf_.clear();
   auto held = std::exchange(moves_, {});
