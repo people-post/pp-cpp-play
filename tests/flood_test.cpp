@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdio>
 #include <memory>
 #include <optional>
@@ -90,9 +89,13 @@ TEST(Flood, SevenOfEightSeatsSendAllTheyMayAsForksAndADeviceHoldsThemAtACostPerR
     for (size_t k = 0; k < n; ++k) {
       Tip& tip = tips[k];
       const uint64_t index = seat + 1;
-      const Move m{device.id(),  index,        tip.hash,
-                   seat,         stateHashOf(index, tip.state),
-                   Action::Play, Bytes{static_cast<uint8_t>(k >> 8), static_cast<uint8_t>(k)}};
+      const Move m{device.id(),
+                   index,
+                   tip.hash,
+                   seat,
+                   stateHashOf(index, tip.state),
+                   Action::Play,
+                   Bytes{static_cast<uint8_t>(k >> 8), static_cast<uint8_t>(k)}};
       const Bytes b = *encode(m);
       flood.emplace_back(people[seat], b);
       tip = Tip{moveHashOf(b), *rules->play(tip.state, seat, m.payload)};
@@ -107,17 +110,15 @@ TEST(Flood, SevenOfEightSeatsSendAllTheyMayAsForksAndADeviceHoldsThemAtACostPerR
     const uint64_t applied = MatchProbe::stepsApplied(m);
     const size_t steps = MatchProbe::steps(m);
     uint64_t most = 0;
-    const auto t0 = std::chrono::steady_clock::now();
     for (const auto& [from, b] : *order) {
       const uint64_t before = MatchProbe::stepsApplied(m);
       ASSERT_NE(m.receive(from, b), Receipt::Refused);
       most = std::max(most, MatchProbe::stepsApplied(m) - before);
     }
-    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     const uint64_t all = MatchProbe::stepsApplied(m) - applied;
-    std::fprintf(stderr, "%zu records: %zu steps kept, %llu steps applied, at most %llu for one record, %.2f s\n",
+    std::fprintf(stderr, "%zu records: %zu steps kept, %llu steps applied, at most %llu for one record\n",
                  order->size(), MatchProbe::steps(m) - steps, static_cast<unsigned long long>(all),
-                 static_cast<unsigned long long>(most), seconds);
+                 static_cast<unsigned long long>(most));
     EXPECT_EQ(m.length(), 8u);
     EXPECT_EQ(MatchProbe::steps(m) - steps, order->size()) << "one step kept for each move";
     EXPECT_LE(most, 8u) << "a record costs at most the steps it brings in";

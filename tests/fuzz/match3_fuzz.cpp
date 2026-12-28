@@ -136,13 +136,17 @@ bool ended(const Match& m) {
 // device took while an ending stood; endings opened again by two seats or more (allowed); runs whose final log has a fork
 // a seat made (more than one move of one seat at one index).
 struct Stats {
-  size_t runs = 0, reopenedByAnswer = 0, reopenedByPlayOn = 0, endedRuns = 0, takenWhileEnded = 0, reopenedByMore = 0, forkedRuns = 0, endedFinal = 0;
+  size_t runs = 0, reopenedByAnswer = 0, reopenedByPlayOn = 0, endedRuns = 0, takenWhileEnded = 0, reopenedByMore = 0,
+         forkedRuns = 0, endedFinal = 0;
   ~Stats() {
     const char* v = std::getenv("MATCH3_STATS");
     if (v && v[0] == '1')
-      std::fprintf(stderr, "match3: runs %zu, ending stood %zu, records taken while ended %zu, reopened by 2+ %zu, "
-                           "runs with a seat's fork %zu, ended at the end %zu, reopened by one seat answering a fork %zu, by the last seat playing on %zu\n",
-                   runs, endedRuns, takenWhileEnded, reopenedByMore, forkedRuns, endedFinal, reopenedByAnswer, reopenedByPlayOn);
+      std::fprintf(stderr,
+                   "match3: runs %zu, ending stood %zu, records taken while ended %zu, reopened by 2+ %zu, "
+                   "runs with a seat's fork %zu, ended at the end %zu, reopened by one seat answering a fork %zu, by "
+                   "the last seat playing on %zu\n",
+                   runs, endedRuns, takenWhileEnded, reopenedByMore, forkedRuns, endedFinal, reopenedByAnswer,
+                   reopenedByPlayOn);
   }
 } stats;
 
@@ -290,10 +294,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         give(d, k);
   };
   auto restart = [&](size_t d) {
-    auto again =
-        stored[d].empty()
-            ? Match::open(invitation, kZero, rules, kPeople[d], pp::play::testing::seedOf(kPeople[d]))
-            : Match::resume(invitation, stored[d], rules, kPeople[d], pp::play::testing::seedOf(kPeople[d]));
+    auto again = stored[d].empty()
+                     ? Match::open(invitation, kZero, rules, kPeople[d], pp::play::testing::seedOf(kPeople[d]))
+                     : Match::resume(invitation, stored[d], rules, kPeople[d], pp::play::testing::seedOf(kPeople[d]));
     if (!again)
       fail(4);
     devices[d].emplace(std::move(*again));

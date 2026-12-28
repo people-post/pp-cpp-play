@@ -214,7 +214,7 @@ private:
     uint8_t above = 0;        // the seats on its settled branch above it
     bool endingStands = false;
     bool doubleStands = false;
-    bool ended = false; // an ending or a double stands on its settled branch
+    bool ended = false;    // an ending or a double stands on its settled branch
     bool inParent = false; // ranked among its parent's children: as `kind`, with `rankedWeight`
     Kind kind = kOther;
     uint64_t rankedWeight = 0;
@@ -318,9 +318,9 @@ private:
   std::map<std::pair<uint64_t, MoveHash>, std::set<MoveHash>> naming_;
   std::map<std::pair<uint64_t, Digest>, std::set<MoveHash>> commitmentsAt_;
   std::map<uint64_t, std::map<MoveHash, std::map<Seat, std::set<Digest>>>> opened_;
-  std::map<Seat, size_t> movesOf_;  // the moves held of each seat
+  std::map<Seat, size_t> movesOf_;    // the moves held of each seat
   mutable uint64_t stepsApplied_ = 0; // each a call into the rules: the work of settling, for the tests
-  std::vector<Sealed> sealed_; // this device's sealed choices not finished with
+  std::vector<Sealed> sealed_;        // this device's sealed choices not finished with
   std::vector<RevealedOn> revealedOn_;
   std::vector<Bytes> outbox_;
   bool barred_ = false;

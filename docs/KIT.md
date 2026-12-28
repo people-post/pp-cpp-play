@@ -1,8 +1,8 @@
 # How the kit holds a match
 
 What every player's device does with a match's records, so that all of them hold the same log and the same state
-(pp-specs `programs/play` PL004–PL007, PL010–PL012). The bytes are in [FORMAT.md](FORMAT.md); this is what is done with
-them.
+(pp-specs `programs/play` PL004–PL007, PL010–PL012, PL014–PL018). The bytes are in [FORMAT.md](FORMAT.md); this is
+what is done with them.
 
 ## The parts
 
@@ -55,12 +55,18 @@ seat: a match of two taking turns has one move per index, as before steps.
 
 1. Start at index 0 with the state before it.
 2. Among the **complete** steps at this index, those the held moves that **fit** make, pick one: if one, it; if more,
-   the one with the greatest **weight**, and of equal weights the one with the lowest hash.
+   the one with the greatest **weight**, and of equal weights the one with the lowest hash; where an ending stands
+   above one of them, the rule of § Ending a match, an ending in the pick, decides first.
 3. Apply its moves in seat order, and go on at the next index. Stop at the first index with no complete step, at the
    end of the match, or at a standing ending (§ Ending a match).
 
-A step is complete when it holds a fitting move of every seat its turn names; a seat with two fitting moves there
-makes two complete steps, one with each. A move **fits** at an index when:
+A step is complete when it holds a fitting move of every seat its turn names. A step of one is formed from each move
+that fits; a seat with two fitting moves there makes two complete steps, one with each. A step of several is formed
+from each seat's lowest-hash move that fits, and from the commitments a complete step of reveals at the next index
+names (pp-specs PL018): a seat has more than one fitting move for such a step only by doubling (§ The log, known
+limit), so these are the steps every round of reveals can rest on, and their number stays near the records held
+whatever a seat sends. A state whose turn is open and names more than one seat ends the match drawn there, as a start
+the rules refuse does: no game in this kit has such a turn. A move **fits** at an index when:
 
 - it names this match and this index, and its `previous` is the hash of the step picked at the index before (the
   match's id at index 0);
@@ -74,17 +80,24 @@ A move that does not fit where it claims to be is not part of the log and nothin
 reports it. A move whose `previous` names a step this device does not hold complete yet is held until it is.
 
 A step's **weight** is the most **changes of seat** along any branch of held, complete steps that starts with it, the
-moves of each step read in seat order: each move after the one before it whose seat is not that one's adds one
-(pp-specs PL011). A seat cannot add a change of seat alone: its own moves, a draw offer included, add none. So a
-branch the players played on outweighs one late move, and the rule depends only on the moves held, not on the order
-they came in. The rule PL005 first accepted (a move built on by another seat stands) is its case of one step.
+moves of each step read in seat order, the step before it included: each move after the one before it whose seat is
+not that one's adds one (pp-specs PL011; the change into the step from the one it names counts since PL018). A seat
+cannot add a change of seat alone: its own moves, a draw offer included, add none. So a branch the players played on
+outweighs one late move, and the rule depends only on the moves held, not on the order they came in. The rule PL005
+first accepted (a move built on by another seat stands) is its case of one step. Counting the change into a step makes
+the weight a branch gives the fork below it count the same changes as the pick above that fork, so the log never goes
+up a branch through a step its weight did not count. In a match of two it changes one pick: where a seat's move on its
+own move (a draw offer, a give-up) and the other seat's answer compete at one index, the answer counts its change and
+stands (below, moving twice at one index).
 
 **What some seats can add without the others.** No step goes on without a seat its turn names, so a branch that
 leaves out a seat's move grows only through steps whose turns do not name that seat: some seats together cannot
 rewind another's moves past the next step that names it.
 
 **Moving twice at one index.** A move of this device's own that was not picked at the log's latest index is made again
-at the next, if it still fits there: a player's two devices resolve this way without anyone choosing. A move that lost
+at the next, if it still fits there: a player's two devices resolve this way without anyone choosing, and so does a
+seat whose own draw offer or give-up lost its index to the other seat's answer (a give-up fits at any index, so the
+seat gives up one index later with the same outcome; the offer stands on the answer). A move that lost
 an earlier index (records that came out of order settled more on top of it first) is not made again: it may no longer
 be what the player meant, and `Match::due` asks for a move again. A lost move is tried again once: if it cannot be
 made then (it no longer fits, or the outbox is full because a product that takes the outbox itself let 64 records
@@ -137,8 +150,9 @@ have both of its moves answered without the other person doing anything. Two cas
     chance in play whose `Rules::gaveUp` scores on the points so far must not let the seat that gave up gain from the
     exchange it doubled in. Stopping before the reveals instead would open the opposite gain (roll honestly, see a
     bad roll, double, and the roll is gone), so the kit does not choose by where it stops.
-  - **When it stands**, as an ending: unless every seat has moved above step c+1. Against an ending at c+1 the double
-    is taken; otherwise the lowest index stops the match. Of seats doubling in one step, the lower is named.
+  - **When it stands**, as an ending: unless every seat has a move above step c+1 on the branch the match settles on
+    above the step at c−1 (§ Ending a match). Against an ending at c+1 the double is taken; otherwise the lowest index
+    stops the match. Of seats doubling in one step, the lower is named.
   - **What a device does not do.** It makes no second sealed commitment for a step (from the choices it keeps), and
     none when it holds its seat's commitment for that step from any device (another device's, or its own given back
     after a restore). It commits for chance by itself only on its seat's seed, the one the seat started the match with
@@ -160,13 +174,21 @@ A late second build on the lower-hash of two moves no longer replaces the log fr
 first rule (pp-specs PL005, found building this kit): `tests/resume_test.cpp`,
 `ALateSecondBuildOnTheLowerOfTwoMovesNoLongerRewindsTheLog`.
 
-**What a match holds.** Every move received is held, but within limits ([FORMAT.md](FORMAT.md) § Limits): only from
-its seat's person, not too far past the log, and a few per seat at one index. The held moves form a tree, each under
-the one its `previous` names. When a move arrives, the log is settled again from the fork it hangs from (its
-`previous` walked back to the log), not from index 0: a move on a side branch can change the pick at that fork,
-however far back, and nowhere before it, where it only adds weight to the moves that stand. Weights are worked out
-only where more than one move fits, over the branches below, visiting each held move once. The result is the same as
-settling from index 0, which the tests and the fuzz target check.
+**What a match holds** (pp-specs PL018). Every record the carrier gives it from its seat's person, whatever its
+index, the log, or how many the seat has at that index, up to the carrier's bound of 4096 records of one person in a
+match ([FORMAT.md](FORMAT.md) § Limits); nothing held is pushed out, so what another seat rests on stays held whatever
+else arrives, and two devices given the same records hold the same. A move at index 512 or past it is refused for good;
+so are records of a person past 4096, which a carrier that keeps its bound never gives.
+
+**How it settles them.** The match keeps a tree of the complete steps it holds, each under the step its moves name,
+from the start up. Each step keeps its weight, the step picked above it, the seats with a move on its settled branch
+(the pick applied above it up to the first standing ending), the end moves made on it and whether an ending or a
+double stands there, each worked out from the steps directly above it. A record is placed in the step it makes or
+names; that step and each one below it down to the start are read again, and the log is the picks from the start up,
+applied again only from the first index where it changed. So a record costs the steps below it and the steps of the
+rules it brings in, not a settling of all that is held: seven seats of eight sending all they may as forks, 28,658
+records, are held at about one step of the rules each (`tests/flood_test.cpp`). The result is the same as settling
+from index 0, which the tests and the fuzz targets check.
 
 **Out of step.** A move that would fit but for its state hash means the players' devices computed different states
 from the same log: a fault in the rules or the kit, not a bad move. It is not on the log, and nothing built on it is;
@@ -216,27 +238,39 @@ again after it.
   acceptances it can draw that do not complete it take indices outside the turn, and they are counted against the
   seat that offers: one for the offer and one for each other seat but the last to accept, out of 16 a seat has in a
   match (FORMAT.md § Limits). So two seats offer 16 times each, three 8, eight 2; accepting is never refused for it.
-  The count is the log's, as settled: a fork counts on each branch apart, and the same offer made on two devices of
-  a person is one record.
+  The count is along the steps the offer rests on: a fork counts on each branch apart, an offer that lost its index
+  and was made again counts once (`tests/held_test.cpp`, `AnOfferMadeAgainAfterLosingItsIndexCountsOnce`), and the
+  same offer made on two devices of a person is one record.
 - **Accepting a draw** may be made by any seat but the one that offered, while the offer stands. The match ends drawn
   once every other seat has accepted.
 
 ## Ending a match
 
 A step a seat does not complete may end the match (pp-specs PL014): `Match::end()` makes an end move (action `end`,
-naming no seats) at the step open at the head of the log. It is not a move that competes at its index: the log is
-settled as though no end moves were held, and end moves are not weighed and add no changes of seat; an ending then
-stops the log. A seat's devices make the same end move there, so a seat has one end move at an index after a given
-step. An end move is held only after the log's step below it and in its state; one that comes before that step, or
-fits nothing, is refused for now and taken when given again, as a far-ahead record is. End moves are held apart from
-a seat's other moves ([FORMAT.md](FORMAT.md) § Limits), so end moves made after no step cannot push out a real one.
+naming no seats) at the step open at the head of the log. It is not a move that competes at its index: end moves are
+not weighed and add no changes of seat; an ending decides only whether a step it stands above is passed over at a
+fork (below), and stops the log. A seat's devices make the same end move there, so a seat has one end move at an index
+after a given step. An end move is held whatever the log is, like any record (pp-specs PL018), and counts once the
+step it names is held and it fits in that step's state.
 
-- **When an ending is complete.** End moves at one index, after the log's step before it, from at least two seats. The
+- **When an ending is complete.** End moves at one index, naming the same step, from at least two seats. The
   kit does not check that any seat was missing, so any two seats can end a match of more than two at its top; the rules
   cannot refuse an ending, only score it.
 - **When it stands.** A complete ending at index k stands unless every seat still in the match has a move above the
-  log's step at k: a match comes back only when every seat in it has played on. One seat alone, the missing one
-  included, never brings a match back.
+  log's step at k on that step's **settled branch** (pp-specs PL018): the pick applied above it as at the top of the
+  log, up to the first standing ending. A match comes back only when every seat in it has played on, on the branch
+  the log then takes; a move on a branch no one else went on does not void an ending. One seat alone, the missing
+  one included, never brings a match back.
+- **An ending in the pick.** A step is ended when its settled branch holds a standing ending or double. At a fork
+  with an ended step, the steps not ended on whose settled branch every seat has a move, the step included, are
+  picked first, by weight and then hash; when there is none, the ended ones are, by weight and then hash. With no
+  ended step at a fork, weight and hash pick as before. So a seat cannot step from under an ending by forking below
+  it, even below its own offer the ending names (`tests/held_test.cpp`,
+  `AnEndingOnTheSettledBranchStandsThroughTheSeatsOwnOfferInEveryOrder`), and one seat's end move can bring a match
+  back only onto a branch every seat played on, where the first ending is void
+  (`AnEndingCompletedOnTheHeavierBranchBringsTheMatchBackOnTheOneEverySeatPlayed`). The cost: two seats that end the
+  match on a fork drop a step only some seats answered on the other side
+  (`AnEndingOnAForkStandsOverABranchNotEverySeatPlayed`), which is the limit below, read across a fork.
 - **Where the log stops.** After the log's step at k when the held moves complete one there (a late move included),
   else after the step before. Of several standing endings, the one at the lowest index stops the match. So a late
   move counts by itself, and nobody chooses anything after seeing it. A give-up at the ending's index is a step of one
@@ -354,29 +388,11 @@ commitment while 64 choices are in play.
 - **Two open moves before a chance turn** (§ The log, known limit): a choice among the outcomes the other person's
   devices answered. Open in pp-specs, with which devices answer a chance turn by themselves; for the first game with
   chance in play. The first case, a second commitment, is the seat's give-up (pp-specs PL016).
-- **Past the moves held per seat at one index** (FORMAT.md § Limits): which 4 a device holds depends on the order
-  they came in, so honest devices can disagree from that index on (`tests/match_test.cpp`,
-  `AMoveRefusedPastTheLimitStaysRefusedThoughItWasBuiltOn`). A person acting on several devices out of touch with
-  each other can get there across forks and restarts (the match fuzz target reached 5). Two rules that pick the held
-  moves from the moves themselves were tried against the kit:
-  - **The 4 lowest hashes.** Devices agreed past the limit in the match fuzz target, but a seat can undo its own move
-    after the other seat built on it: it makes four more at that index with lower hashes, the move built on is pushed
-    out, and the other seat's move falls off the log. Rejected. The kit as it is keeps that move
-    (`MovesPastTheLimitDoNotPushOutAMoveTheOtherSeatBuiltOn`).
-  - **Moves another seat built on first, then the lowest hashes.** The undo above fails: the move built on ranks
-    first. Devices agreed past the limit in the match fuzz target, given every record again until a pass brings
-    nothing new. That rests on the carrier giving back every record it keeps, as `exchange()` asks it each round: a
-    move refused before its answer came is held only when given again after it. Why the passes end, for a fixed set
-    of records: count the indices whose held moves are not yet fixed. The top index ranks by hash alone and is fixed
-    after one pass, and each index below is fixed one pass after the one above it, so H+1 passes for H indices. The
-    gap is the limit on how far ahead a move may be: it ties the high indices to the log's length, which depends on
-    how forks below settle, so a cycle is not ruled out. Measuring "how far ahead" along the move's own chain would
-    close it, if that still bounds what one sender can make a device keep.
-
-  The second is the candidate. A change to what is held is a format change, to settle before the format freezes, with
-  the carrier's giving again a requirement (pp-specs PL017 C3). End moves are held apart, 4 per seat at one index, and
-  only after the log's step below in its state: a seat has one per step the log has had there, so passing 4 takes the
-  log below changing more than four times, which is this same point, reached through the moves below
-  (`EndMovesAfterNoStepOrInAnotherStateDoNotPushOutTheRealOne`).
+- **Two seats of three outweigh the third's move.** In a ring of three, A plays, B and C answer. A makes another move
+  at that index, B answers it, and A offers a draw that B accepts: each counts a change of seat, so A, B, A, B outweighs
+  A, B, C, and C's move falls off the log (`tests/held_test.cpp`,
+  `TwoSeatsOfThreeTakeBackTheThirdsMoveWithAnOfferAndAnAcceptance`). Any two seats can add changes of seat between them
+  this way, without the third. Weighing only the turn's steps would close it but reopen PL011's window in a match of
+  two (an offer of the other seat no longer closes it), so it is not done; a rule for it is to be decided in pp-specs.
 - **The seed in memory** is plain bytes (`Seed`); it moves to pp-cpp-common's type for secret bytes, wiped when freed,
   once that exists.

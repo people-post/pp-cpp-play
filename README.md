@@ -3,7 +3,7 @@
 A small kit for turn-based play between people who know each other: a match's moves in order, rules as a pure
 function, fair randomness by commit and reveal, and an end. Two games ship with it: four in a row, the worked example
 and the kit's own test, and Echo, the first for three or more seats. The design is pp-specs [`programs/play`](https://github.com/people-post/pp-specs/tree/main/programs/play)
-(PL001–PL012, PL014–PL017).
+(PL001–PL012, PL014–PL018).
 
 The kit draws nothing, matches no strangers, keeps no rankings and holds no stakes. It runs no network and no clock
 of its own.
@@ -51,6 +51,12 @@ pp-specs contract, with frozen vectors, once a carrier other than a list in memo
 
 Tags are `vX.Y.Z` on `main` ([docs/RELEASE.md](docs/RELEASE.md)). Building, testing and adding it to another project:
 [docs/BUILD.md](docs/BUILD.md). Pin a release tag and link `pp::play`.
+
+**Every device of a match runs the same release.** Every device settles a match's log by the kit's rules, and a
+release that changes them can settle the same records differently from the one before: 0.7.0 (pp-specs PL018) picks
+another step than 0.6.0 where, in a match of two, a seat's own draw offer or give-up and the other seat's answer
+compete at one index. A product moves all its devices to a release together, or plays a match on the release it began
+with.
 
 ## Releasing and contributing
 

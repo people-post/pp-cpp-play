@@ -158,30 +158,28 @@ is no bytes, so its hash is `SHA-256("pp-play-state-v1" ‖ u64 0)`. A move whos
 | `rules` | 1 or more |
 | a move's `index` | below 512: a match is at most 512 indices long (pp-specs PL017) |
 | steps of the turn | 376 in a match, the start included: there the match ends, scored as an ending; every game's rules end it before (pp-specs PL017, amended 2026-12-24) |
-| indices a seat takes outside the turn | 16 in a match, counted on the log: a draw offer takes 1, and 1 more for each acceptance it can draw that does not complete it (players − 1 in all); a further offer is refused. With a give-up's for each seat, the 376 and 8 × 16 leave a move that ends a match an index below 512 |
+| indices a seat takes outside the turn | 16 in a match, counted along the steps the step judged rests on (on each branch apart; an offer that lost its index and was made again counts once): a draw offer takes 1, and 1 more for each acceptance it can draw that does not complete it (players − 1 in all); a further offer is refused. With a give-up's for each seat, the 376 and 8 × 16 leave a move that ends a match an index below 512 |
 
-What a device holds of a match besides its log is bounded too, so that no one can make it hold moves without end:
+What a device holds of a match besides its log is bounded too, so that no one can make it hold moves without end. Up
+to that bound it holds every record it is given and pushes none out (pp-specs PL018), so devices given the same records
+hold the same, whatever the order they came in:
 
 | What a match holds | Limit |
 |--------------------|-------|
-| who sends a move | only the person of the move's seat; a move from anyone else is refused |
-| how far ahead | a move's `index` at most 64 past the log's length; one further is refused for now, and the carrier brings it again once the log has caught up |
-| one seat at one index | 4 moves held (a person's devices, and a move made again after losing its index), end moves not counted; a further different one is refused |
-| one seat's end moves at one index | held only after the log's step below and fitting there (its state); one after a step not held, or in another state, is refused for now and taken when the carrier gives it again. 4 held, apart from its other moves: one per step the log has had below, so passing 4 takes the log below changing that often |
-| acceptances of one seat | 4 held; a further different one is refused |
-| records of one person | a device makes no more than 4096 in one match: 4 moves and 4 end moves at each of 512 indices, the most the match holds of one seat. A carrier takes no more than that either, counted without reading them (pp-specs PL017 C7), and answers "never" past it |
+| who sends a record | only the person of its seat; a record from anyone else is refused |
+| a move's `index` | below 512, as above; a move at a later one is refused for good. Any index below it is held, however far past the log, on any branch |
+| records of one person | 4096 in one match, moves, end moves and acceptances together, at any index and as many at one index as the person sends. A carrier takes no more than that either, counted without reading them (pp-specs PL017 C7), and answers "never" past it; a device given more by a carrier that breaks that refuses the rest |
+| acceptances | every one is held until the start; after it, only the one the start names counts, and another is refused |
 
-A person's devices make one acceptance, so an honest seat never comes near the acceptance limit. Moves at one index
-are different: a person acting on several devices out of touch with each other, across forks and restarts, can pass 4
-at one index without cheating, though it is rare. Past it, which 4 a device holds depends on the order they came in,
-so devices may settle differently from that index on, and the match may stall there (KIT.md § Open); the devices
-themselves hold no more than the limits.
+An honest seat needs about one record per index: three devices of one person playing a whole match apart make at most
+1536. The kit no longer limits what it holds of a seat at one index, its acceptances, or how far past the log a move
+may be (pp-specs PL018 says why): `play::limit::kHeldPerSeat` and `kAheadOfLog` limit nothing and go at the next
+major.
 
-**The steps a device weighs at one index** are bounded by these limits, not by one of their own. For each step before
-it, a device forms every choice of one held move per seat of the turn: the product of the moves each seat holds there,
-at most 4 per seat, so at most 4⁸ = 65 536 with eight seats. Each is one step hash and one application of the rules
-to its moves, and the kit forms them all; it does not avoid the product. Measured on a desktop, a device settling eight
-seats that each hold four commitments at one index takes about 0.2 s once (3⁸: 15 ms; 2⁸: under 1 ms), and again only
-when a further record at that index arrives, which the same limits bound. More than one move per seat takes each such
-seat making several moves for one step: in an exchange, each of them is a double (pp-specs PL016) and the match ends
-there; in an open turn of several seats, it takes a person on several devices out of touch, as above.
+**The steps a device forms** are bounded by the records it holds. A step of one is formed from each move that fits. A
+step of several is formed from each seat's lowest-hash move that fits, and from the commitments each complete step of
+reveals at the next index names (pp-specs PL018): a seat holds more than one fitting move for such a step only by
+doubling (pp-specs PL016), so about twice the records held, whatever a seat sends. Each is one step hash and one
+application of the rules. The device keeps them in a tree and settles a record along its path to the start
+([KIT.md](KIT.md) § The log): seven seats of eight each sending 4094 moves as forks, 28,658 records, take a device about
+0.6 s on a desktop (`tests/flood_test.cpp`).

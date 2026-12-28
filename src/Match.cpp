@@ -606,7 +606,8 @@ void Match::read(Node& n) {
   const Node* b = n.best;
   // An ending at the next index stands unless every seat has a move on the settled branch above the step there; a
   // double, unless every seat has one above its step of reveals.
-  const bool doubled = std::any_of(n.commitments.begin(), n.commitments.end(), [](const auto& c) { return c.second > 1; });
+  const bool doubled =
+      std::any_of(n.commitments.begin(), n.commitments.end(), [](const auto& c) { return c.second > 1; });
   n.endingStands = std::popcount(n.enders) >= 2 && !(b && b->above == all);
   n.doubleStands = doubled && !(b && !b->stops() && b->best && b->best->above == all);
   uint8_t above = 0;
