@@ -40,8 +40,9 @@ derived from it ([FORMAT.md](FORMAT.md) § Secrets), so a person's devices at th
   its start secret (derived from the nonce) and the hashes of the acceptances it answers, one per other seat, in seat
   order. Its devices make the same start. Those are the acceptances that count: the chain fixes them, so no one can
   swap in another after seeing the inviter's secret. An inviter holding two from one seat (they came from different
-  seeds) chooses which to name; this kit names the one with the lower hash, and no one else checks it (FORMAT.md); an
-  acceptance that arrives after index 0 is refused. Who starts is
+  seeds) chooses which to name; this kit names the one with the lower hash, and no one else checks it (FORMAT.md). An
+  acceptance that arrives after index 0 is held like any record of its person, and counts only for a start that
+  names it; two devices given the same records settle the same, whichever came first. Who starts is
   `SHA-256("pp-play-chance-v1" ‖ match ‖ u64 0 ‖ secrets in seat order)`, and the game's first state is made from it,
   the number of players and the options. The state at index 0 is no bytes.
 
@@ -61,12 +62,16 @@ seat: a match of two taking turns has one move per index, as before steps.
    end of the match, or at a standing ending (§ Ending a match).
 
 A step is complete when it holds a fitting move of every seat its turn names. A step of one is formed from each move
-that fits; a seat with two fitting moves there makes two complete steps, one with each. A step of several is formed
-from each seat's lowest-hash move that fits, and from the commitments a complete step of reveals at the next index
-names (pp-specs PL018): a seat has more than one fitting move for such a step only by doubling (§ The log, known
-limit), so these are the steps every round of reveals can rest on, and their number stays near the records held
-whatever a seat sends. A state whose turn is open and names more than one seat ends the match drawn there, as a start
-the rules refuse does: no game in this kit has such a turn. A move **fits** at an index when:
+that fits; a seat with two fitting moves there makes two complete steps, one with each. A step of several is formed from
+each seat's lowest-hash move that fits, and from the commitments the reveals at the next index name (pp-specs PL018). A
+seat has more than one fitting commitment for such a step only by doubling (§ The log, known limit), so the device looks
+for a named step only among the commitments a reveal of their own seat opens there. While at most one seat has more than
+one of those, that is a step tried for each of its commitments, and every step a seat's reveals name is formed, whatever
+order the records came in: a reveal that opens a second commitment takes no step away. Where two seats or more have more
+than one, the device forms no named step there, only the lowest: those seats have doubled, and their doubles stand at
+that exchange (§ The log, a second commitment). So the steps a device tries stay near the records held, whatever a seat
+sends. A state whose turn is open and names more than one seat ends the match drawn there, as a start the rules refuse
+does: no game in this kit has such a turn. A move **fits** at an index when:
 
 - it names this match and this index, and its `previous` is the hash of the step picked at the index before (the
   match's id at index 0);
@@ -184,10 +189,12 @@ so are records of a person past 4096, which a carrier that keeps its bound never
 from the start up. Each step keeps its weight, the step picked above it, the seats with a move on its settled branch
 (the pick applied above it up to the first standing ending), the end moves made on it and whether an ending or a
 double stands there, each worked out from the steps directly above it. A record is placed in the step it makes or
-names; that step and each one below it down to the start are read again, and the log is the picks from the start up,
-applied again only from the first index where it changed. So a record costs the steps below it and the steps of the
-rules it brings in, not a settling of all that is held: seven seats of eight sending all they may as forks, 28,658
-records, are held at about one step of the rules each (`tests/flood_test.cpp`). The result is the same as settling
+names; that step and each one below it down to the start are read again, the deepest first and without recursion,
+so a long chain given newest first needs no deep stack; the log is the picks from the start up, applied again only
+from the first index where it changed. So a record costs the steps below it and the steps of the rules it brings in,
+not a settling of all that is held: seven seats of eight sending all they may as forks, 28,658 records, are held at
+about one step of the rules each, and a seat sending 2047 commitments and as many reveals for one sealed round costs
+a step tried for each commitment (`tests/flood_test.cpp`). The result is the same as settling
 from index 0, which the tests and the fuzz targets check.
 
 **Out of step.** A move that would fit but for its state hash means the players' devices computed different states

@@ -59,7 +59,8 @@ The carrier must say the acceptance comes from that seat's person. An acceptance
 
 **An acceptance's hash** is `SHA-256("pp-play-accept-v1" ‖ acceptance)`, over the acceptance record as it travels.
 The acceptances that count are the ones the move at index 0 names (below): until it is made, the inviter holding two
-from one seat names the one with the lower hash; after it, another acceptance from that seat is refused.
+from one seat names the one with the lower hash; one that arrives after it is held like any record of its person,
+and counts only for a start that names it.
 
 ### Move (`kind` 3)
 
@@ -169,7 +170,7 @@ hold the same, whatever the order they came in:
 | who sends a record | only the person of its seat; a record from anyone else is refused |
 | a move's `index` | below 512, as above; a move at a later one is refused for good. Any index below it is held, however far past the log, on any branch |
 | records of one person | 4096 in one match, moves, end moves and acceptances together, at any index and as many at one index as the person sends. A carrier takes no more than that either, counted without reading them (pp-specs PL017 C7), and answers "never" past it; a device given more by a carrier that breaks that refuses the rest |
-| acceptances | every one is held until the start; after it, only the one the start names counts, and another is refused |
+| acceptances | every one is held, before the start or after it, like any record of its person; a start counts only those it names |
 
 An honest seat needs about one record per index: three devices of one person playing a whole match apart make at most
 1536. The kit no longer limits what it holds of a seat at one index, its acceptances, or how far past the log a move
@@ -177,9 +178,11 @@ may be (pp-specs PL018 says why): `play::limit::kHeldPerSeat` and `kAheadOfLog` 
 major.
 
 **The steps a device forms** are bounded by the records it holds. A step of one is formed from each move that fits. A
-step of several is formed from each seat's lowest-hash move that fits, and from the commitments each complete step of
-reveals at the next index names (pp-specs PL018): a seat holds more than one fitting move for such a step only by
-doubling (pp-specs PL016), so about twice the records held, whatever a seat sends. Each is one step hash and one
-application of the rules. The device keeps them in a tree and settles a record along its path to the start
-([KIT.md](KIT.md) § The log): seven seats of eight each sending 4094 moves as forks, 28,658 records, take a device about
-0.6 s on a desktop (`tests/flood_test.cpp`).
+step of several is formed from each seat's lowest-hash move that fits, and from the commitments the reveals at the
+next index name (pp-specs PL018), looked for only among the commitments a reveal of their own seat opens there. A seat
+holds more than one fitting commitment for such a step only by doubling (pp-specs PL016): while at most one seat has
+more than one, a device tries a step for each of its commitments; where two seats or more have, it forms none but the
+lowest there, and their doubles stand. So the steps tried are about twice the records held, whatever a seat sends.
+Each is one step hash, and a formed one is one application of the rules. The device keeps them in a tree and settles
+a record along its path to the start ([KIT.md](KIT.md) § The log): seven seats of eight each sending 4094 moves as
+forks, 28,658 records, take a device about 0.6 s on a desktop (`tests/flood_test.cpp`).
