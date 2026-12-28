@@ -83,7 +83,7 @@ struct Seen {
 
 Seen seen(const Match& m) {
   const size_t settled = MatchProbe::settled(m);
-  return {m.length(),   settled, m.outcome(), m.state(), settled ? MatchProbe::logAt(m, settled - 1) : MoveHash{},
+  return {m.length(),         settled, m.outcome(), m.state(), settled ? MatchProbe::logAt(m, settled - 1) : MoveHash{},
           bool(m.outOfStep())};
 }
 

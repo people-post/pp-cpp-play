@@ -514,6 +514,36 @@ TEST(Match, EveryAcceptanceOfASeatIsHeld) {
   }
 }
 
+TEST(Match, AnAcceptanceCountsInItsPersonsRecords) {
+  // Acceptances are held like any record of their person, inside the person's 4096 (pp-specs PL018, PL019): with
+  // Bob at his bound, a further acceptance of his is refused like a further move.
+  Table t = aStartedMatch();
+  Match& alice = matchOf(t, 0);
+  const auto acceptance = [&](uint8_t v) {
+    Acceptance a;
+    a.match = alice.id();
+    a.seat = 1;
+    a.secret.fill(v);
+    return *encode(a);
+  };
+  Move ahead;
+  ahead.match = alice.id();
+  ahead.index = 300;
+  ahead.previous.bytes.fill(7);
+  ahead.seat = 1;
+  ahead.action = Action::Play;
+  // Bob's acceptance, his moves far ahead, and one more acceptance make 4096.
+  for (size_t i = 0; i + 2 < limit::kPerPerson; ++i) {
+    ahead.payload = {static_cast<uint8_t>(i >> 8), static_cast<uint8_t>(i)};
+    ASSERT_EQ(alice.receive(kBob, *encode(ahead)), Receipt::Held) << i;
+  }
+  EXPECT_EQ(alice.receive(kBob, acceptance(1)), Receipt::Taken);
+  EXPECT_EQ(alice.receive(kBob, acceptance(2)), Receipt::Refused);
+  ahead.payload = {0xff, 0xff};
+  EXPECT_EQ(alice.receive(kBob, *encode(ahead)), Receipt::Refused);
+  EXPECT_EQ(alice.receive(kBob, acceptance(1)), Receipt::Duplicate) << "one held is still known";
+}
+
 TEST(Match, AStartBeforeTheAcceptanceItNamesIsHeld) {
   Table t = aStartedMatch();
   ASSERT_EQ(t.sent.size(), 3u); // the invitation, Bob's acceptance, Alice's start

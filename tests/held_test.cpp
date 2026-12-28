@@ -818,7 +818,8 @@ private:
   uint8_t rounds_;
 };
 
-// Three seats, three devices, two sealed rounds played; `commits[k]` and the log's steps of commitments of round one.
+// Three seats, three devices, two sealed rounds played (one where the first ends the match); `commits[k]` and the log's
+// steps of commitments of round one.
 struct ThreeSealed {
   std::shared_ptr<const Rules> rules = std::make_shared<SealedRounds>();
   std::vector<PlayerId> people{PlayerId{"zero"}, PlayerId{"one"}, PlayerId{"two"}};
@@ -857,7 +858,7 @@ ThreeSealed twoSealedRounds(uint8_t endAfter = 0) {
     t.post(k);
   }
   t.post(0); // the start
-  for (uint8_t round = 0; round < 2; ++round) {
+  for (uint8_t round = 0; round < (endAfter == 1 ? 1 : 2); ++round) {
     for (size_t k = 0; k < 3; ++k) {
       const uint8_t choice = static_cast<uint8_t>(k + round);
       EXPECT_TRUE(t.devices[k]->commit(std::span(&choice, 1)));
@@ -892,9 +893,10 @@ TEST(Held, OneSeatsRevealsOpeningTwoOfItsCommitmentsLeaveTheMatchGoingOn) {
 TEST(Held, TwoSeatsDoublingAfterEverySeatPlayedOnTakeNothingFromTheThird) {
   // Seats 0 and 1 each send a second commitment for round one, lower than their first, and a reveal naming round
   // one's step that opens it. Round one's step is formed from the moves the others' reveals list, so it stays, with
-  // round two on it; every seat played on above it, so both doubles are void (pp-specs PL016, PL018) and the match is
-  // as it was, won by seat 2 where it was won. In every order of the four records, after the others and before them.
-  for (const uint8_t endAfter : {uint8_t{0}, uint8_t{2}}) {
+  // round two on it; every seat played on above it, so both doubles are void (pp-specs PL016, PL018, PL019) and the
+  // match is as it was, won by seat 2 where it was won: after round two, or after round one, whose outcome is kept. In
+  // every order of the four records, after the others and before them.
+  for (const uint8_t endAfter : {uint8_t{0}, uint8_t{1}, uint8_t{2}}) {
     const ThreeSealed t = twoSealedRounds(endAfter);
     ASSERT_EQ(t.fresh().outcome(), endAfter ? std::optional(Outcome{Outcome::Kind::Won, {2}}) : std::nullopt);
     const Match played = t.fresh();
@@ -927,6 +929,49 @@ TEST(Held, TwoSeatsDoublingAfterEverySeatPlayedOnTakeNothingFromTheThird) {
       ++orders;
     } while (std::next_permutation(forged.begin(), forged.end()));
     EXPECT_EQ(orders, 24u);
+  }
+}
+
+TEST(Held, ARevealListingMovesThatAreNotOneStepOfTheTurnFormsNothing) {
+  // Seat 0 sends a second commitment for round one and reveals opening it, listing moves that hash to the reveal's
+  // `previous` but are not a step of round one: out of seat order, a seat twice, a seat missing, a move of another
+  // index, a move that is not a commitment, a commitment after another step. None forms a step, and the match is as it
+  // was; the same reveal listing its commitment and the others' forms that step (pp-specs PL019).
+  const ThreeSealed t = twoSealedRounds();
+  const Match played = t.fresh();
+  const std::vector<MoveHash> one = MatchProbe::logMovesAt(played, 1);
+  const auto [second, ignored] = aSecondCommitmentAndItsReveal(t.commits[0], one, true);
+  const MoveHash mine = moveHashOf(second);
+  Move notACommit = std::get<Move>(*decode(t.commits[2]));
+  notACommit.action = Action::Play;
+  notACommit.payload = {1};
+  const Bytes notACommitBytes = *encode(notACommit);
+  Move elsewhere = std::get<Move>(*decode(t.commits[2]));
+  elsewhere.previous.bytes[0] ^= 1;
+  const Bytes elsewhereBytes = *encode(elsewhere);
+  const std::vector<std::vector<MoveHash>> lists{
+      {one[1], mine, one[2]},                               // out of seat order
+      {mine, one[0], one[2]},                               // seat 0 twice
+      {mine, one[1]},                                       // seat 2 missing
+      {mine, one[1], one[2], one[0]},                       // a seat outside the turn
+      {mine, one[1], MatchProbe::logMovesAt(played, 3)[2]}, // a move of another index
+      {mine, one[1], moveHashOf(notACommitBytes)},          // not a commitment
+      {mine, one[1], moveHashOf(elsewhereBytes)},           // after another step
+  };
+  for (size_t k = 0; k <= lists.size(); ++k) {
+    const std::vector<MoveHash> list = k < lists.size() ? lists[k] : std::vector<MoveHash>{mine, one[1], one[2]};
+    const auto [again, reveal] = aSecondCommitmentAndItsReveal(t.commits[0], list, true);
+    ASSERT_EQ(again, second);
+    Match m = t.fresh();
+    m.receive(t.people[2], notACommitBytes);
+    m.receive(t.people[2], elsewhereBytes);
+    m.receive(t.people[0], second);
+    m.receive(t.people[0], reveal);
+    EXPECT_EQ(MatchProbe::holdsStep(m, 1, stepHashOf(list)), k == lists.size()) << "list " << k;
+    EXPECT_EQ(m.outcome(), played.outcome()) << "list " << k;
+    EXPECT_EQ(m.length(), played.length()) << "list " << k;
+    EXPECT_EQ(MatchProbe::logAt(m, 1), MatchProbe::logAt(played, 1)) << "list " << k;
+    EXPECT_TRUE(MatchProbe::settlesAsFromZero(m)) << "list " << k;
   }
 }
 
